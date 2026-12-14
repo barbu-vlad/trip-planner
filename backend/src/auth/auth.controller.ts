@@ -7,6 +7,7 @@ import {
   Get,
   HttpCode,
   NotFoundException,
+  Patch,
   Post,
   Req,
   UnauthorizedException,
@@ -18,6 +19,7 @@ import { AuthGuard, type AuthUser } from "./auth.guards";
 import {
   AuthService,
   USERNAME_RE,
+  cleanAvatarUrl,
   cleanName,
   cleanUsername,
 } from "./auth.service";
@@ -63,6 +65,47 @@ export class AuthController {
     return { user: await this.auth.publicUser(user) };
   }
 
+  /** Update the signed-in user's own profile (names + avatar). Token required. */
+  @Patch("me")
+  @UseGuards(AuthGuard)
+  async updateMe(@Body() body: any, @Req() req: Request) {
+    const user = (req as any).user as AuthUser;
+    const { rows } = await this.db.query("SELECT * FROM users WHERE id = $1", [user.uid]);
+    const u = rows[0];
+    if (!u) throw new UnauthorizedException("User no longer exists");
+
+    const firstName =
+      body?.firstName !== undefined ? cleanName(body.firstName) : (u.first_name ?? "");
+    const lastName = body?.lastName !== undefined ? cleanName(body.lastName) : (u.last_name ?? "");
+    const avatarUrl =
+      body?.avatarUrl !== undefined ? cleanAvatarUrl(body.avatarUrl) : u.avatar_url;
+
+    if (firstName.length < 2) throw new BadRequestException("Please enter your first name");
+    if (firstName.length > 80 || lastName.length > 80) {
+      throw new BadRequestException("Names are too long");
+    }
+
+    const fullName = [firstName, lastName].filter(Boolean).join(" ");
+    await this.db.query(
+      `UPDATE users SET first_name = $1, last_name = $2, full_name = $3, avatar_url = $4 WHERE id = $5`,
+      [firstName, lastName || null, fullName, avatarUrl, u.id]
+    );
+    const { rows: updated } = await this.db.query("SELECT * FROM users WHERE id = $1", [u.id]);
+    req.user = {
+      uid: u.id,
+      username: updated[0].username,
+      sub: updated[0].username,
+      role: updated[0].role,
+    } as AuthUser;
+    await this.audit.log(req.user, {
+      action: "profile_update",
+      entity: "user",
+      entityId: u.id,
+      summary: `${updated[0].full_name} (@${updated[0].username}) updated their profile`,
+    });
+    return { user: await this.auth.publicUser(updated[0]) };
+  }
+
   // ---- Passkey signup (no password; account starts 'pending') ----
 
   @Post("signup")
@@ -70,21 +113,13 @@ export class AuthController {
     const username = cleanUsername(body?.username);
     const firstName = cleanName(body?.firstName);
     const lastName = cleanName(body?.lastName);
-    const avatarUrl = body?.avatarUrl;
+    const avatarUrl = cleanAvatarUrl(body?.avatarUrl);
     if (!USERNAME_RE.test(username)) {
       throw new BadRequestException(
         "Username must be 3–30 characters: letters, numbers, dot, dash or underscore"
       );
     }
     if (firstName.length < 2) throw new BadRequestException("Please enter your first name");
-    if (
-      avatarUrl != null &&
-      avatarUrl !== "" &&
-      (!(typeof avatarUrl === "string" && avatarUrl.startsWith("data:image/")) ||
-        avatarUrl.length > 500_000)
-    ) {
-      throw new BadRequestException("Avatar must be a small image");
-    }
     const { rows: existing } = await this.db.query("SELECT 1 FROM users WHERE username = $1", [
       username,
     ]);

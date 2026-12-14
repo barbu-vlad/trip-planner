@@ -15,6 +15,7 @@ import {
   faLock,
   faMoneyBillTransfer,
   faUserLock,
+  faUserPen,
   faLocationDot,
   faMountainSun,
   faPencil,
@@ -68,6 +69,7 @@ export const ICONS = {
   check: faCircleCheck, // ✅ approved
   lock: faLock, // 🔒 private
   userLock: faUserLock, // 🔐 join a trip
+  userPen: faUserPen, // 📝 my account / profile edit
   euro: faEuroSign, // 💶 totals
   transfer: faMoneyBillTransfer, // 💱 other-currency entry
   card: faCreditCard, // 💳 paid by

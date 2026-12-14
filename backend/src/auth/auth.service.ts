@@ -5,7 +5,7 @@ import {
   generateAuthenticationOptions,
   verifyAuthenticationResponse,
 } from "@simplewebauthn/server";
-import { Injectable, OnModuleInit } from "@nestjs/common";
+import { BadRequestException, Injectable, OnModuleInit } from "@nestjs/common";
 import { AppConfigService } from "../config/app-config.service";
 import { DbService } from "../db/db.service";
 
@@ -38,6 +38,28 @@ export function cleanName(s: unknown): string {
 
 export function cleanUsername(s: unknown): string {
   return typeof s === "string" ? s.trim().toLowerCase().slice(0, 30) : "";
+}
+
+/**
+ * Validate/normalise a user avatar value. Accepted forms:
+ *  - null / ""            → no avatar (null)
+ *  - data:image/… URL     → inline image, capped at ~500 KB of text
+ *  - /uploads/… path      → image uploaded via the frontend's /api/uploads
+ *  - http(s)://… URL      → pasted remote link
+ * Anything else is a BadRequest — previously only inline data URLs were
+ * allowed, so avatars uploaded through the signup form were rejected.
+ */
+export function cleanAvatarUrl(v: unknown): string | null {
+  if (v == null) return null;
+  if (typeof v !== "string") {
+    throw new BadRequestException("Avatar must be an image link or a small image");
+  }
+  const s = v.trim();
+  if (!s) return null;
+  if (s.startsWith("data:image/") && s.length <= 500_000) return s;
+  if (s.startsWith("/uploads/") && s.length <= 500) return s;
+  if (/^https?:\/\/\S{1,2000}$/.test(s)) return s;
+  throw new BadRequestException("Avatar must be an image link or a small image");
 }
 
 // Normalize a WebAuthn credential id to its base64url STRING form.

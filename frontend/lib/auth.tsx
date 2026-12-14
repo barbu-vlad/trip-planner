@@ -25,6 +25,8 @@ interface AuthState {
   login: (username: string, password: string) => Promise<void>;
   /** Store a session returned by the passkey login endpoint. */
   setSession: (token: string, user: AppUser) => void;
+  /** Replace the cached user after a profile edit (token unchanged). */
+  saveUser: (user: AppUser) => void;
   logout: () => void;
   getToken: () => string | null;
 }
@@ -105,6 +107,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(u);
   }, []);
 
+  const saveUser = useCallback((u: AppUser) => {
+    setUser(u);
+    try {
+      localStorage.setItem(USER_KEY, JSON.stringify(u));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const logout = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
@@ -130,10 +141,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       canEdit,
       login,
       setSession,
+      saveUser,
       logout,
       getToken: () => token,
     }),
-    [token, user, ready, canEdit, login, setSession, logout]
+    [token, user, ready, canEdit, login, setSession, saveUser, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

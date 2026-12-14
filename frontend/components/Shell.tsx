@@ -212,6 +212,13 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                         </span>
                       )}
                     </div>
+                    <Link
+                      href="/account"
+                      onClick={() => setUserMenuOpen(false)}
+                      className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-foreground no-underline transition-colors hover:bg-fill-hover"
+                    >
+                      <Icon name="userPen" /> My account
+                    </Link>
                     <button
                       onClick={() => {
                         setUserMenuOpen(false);
@@ -439,6 +446,13 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                       )}
                     </span>
                   </div>
+                  <Link
+                    href="/account"
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm text-foreground no-underline transition-colors hover:bg-foreground/8"
+                  >
+                    <Icon name="userPen" /> My account
+                  </Link>
                   <button
                     onClick={() => {
                       setDrawerOpen(false);
