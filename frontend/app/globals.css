@@ -1,0 +1,560 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Material 3 (m3.material.io) theme overrides for HeroUI v3 — Google Blue
+   tonal palette, M3 surface roles and elevation shadows. OKLCH tokens. */
+:root {
+  color-scheme: light;
+
+  /* M3 primary — Google Blue (#0B57D0) */
+  --accent: oklch(0.49 0.237 262.4);
+  --accent-foreground: oklch(1 0 0); /* on-primary */
+
+  /* M3 surface roles — Google apps: #F8F9FA canvas, white containers */
+  --background: oklch(0.98 0.003 247.7); /* #F8F9FA */
+  --foreground: oklch(0.25 0 0); /* on-surface ~#1F1F1F */
+  --surface: oklch(1 0 0); /* cards / containers */
+  --surface-foreground: var(--foreground);
+  --surface-secondary: oklch(0.965 0.008 247.7); /* surface-container */
+  --surface-tertiary: oklch(0.94 0.01 247.7); /* surface-container-high */
+  --overlay: oklch(1 0 0); /* menus, dialogs, popovers */
+  --muted: oklch(0.45 0.006 196); /* on-surface-variant ~#444746 */
+
+  /* M3 outlines / separators */
+  --border: oklch(0.8 0.006 150); /* outline ~#C4C7C5 */
+  --separator: oklch(0.91 0 0); /* ~#E3E3E3 */
+
+  /* Outlined text fields — M3 signature: 1px outline, no fill shadow */
+  --field-background: oklch(1 0 0);
+  --field-border: var(--border);
+  --field-border-width: 1px;
+  --field-shadow: none;
+
+  /* M3 status colors */
+  --danger: oklch(0.55 0.21 27.3); /* ~#B3261E error */
+  --success: oklch(0.55 0.14 150);
+  --warning: oklch(0.72 0.15 75);
+
+  /* M3 elevation shadows (umbra + penumbra + ambient) */
+  --surface-shadow:
+    0 1px 2px 0 rgba(0, 0, 0, 0.2),
+    0 1px 3px 1px rgba(0, 0, 0, 0.08); /* elevation 1 */
+  --overlay-shadow:
+    0 2px 6px 2px rgba(0, 0, 0, 0.12),
+    0 1px 2px 0 rgba(0, 0, 0, 0.24); /* elevation 3-ish */
+
+  /* Legacy brand hues, retuned to M3 secondary/tertiary blues + Google amber */
+  --heather: oklch(0.44 0.16 262.4); /* deep Google blue ~#174EA6 */
+  --dawn: oklch(0.8 0.16 84); /* Google amber ~#F9AB00 */
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* M3 dark primary — ~#A8C7FA */
+  --accent: oklch(0.82 0.055 250);
+  --accent-foreground: oklch(0.32 0.11 258); /* on-primary ~#062E6F */
+
+  /* Google dark apps: ~#202124 canvas, ~#2D2E30 containers */
+  --background: oklch(0.246 0.004 265);
+  --foreground: oklch(0.91 0 0);
+  --surface: oklch(0.285 0.004 265);
+  --surface-secondary: oklch(0.32 0.004 265);
+  --surface-tertiary: oklch(0.355 0.004 265);
+  --overlay: oklch(0.3 0.004 265);
+  --muted: oklch(0.81 0.006 150);
+
+  --border: oklch(0.42 0.006 150); /* dark outline ~#5F6368 */
+  --separator: oklch(0.36 0 0);
+
+  --field-background: oklch(0.285 0.004 265);
+
+  --surface-shadow:
+    0 1px 2px 0 rgba(0, 0, 0, 0.5),
+    0 1px 3px 1px rgba(0, 0, 0, 0.3);
+  --overlay-shadow:
+    0 2px 6px 2px rgba(0, 0, 0, 0.45),
+    0 1px 2px 0 rgba(0, 0, 0, 0.6);
+
+  --heather: oklch(0.75 0.09 255);
+  --dawn: oklch(0.85 0.14 84);
+}
+
+/* Tailwind v4 theme extensions: display font + motion tokens.
+   Roboto Flex is the public stand-in for Google Sans (M3 display type). */
+@theme {
+  --font-display: var(--font-roboto-flex), "Roboto", ui-sans-serif, system-ui, sans-serif;
+
+  --animate-fade-up: fade-up 0.7s cubic-bezier(0.21, 1.02, 0.73, 1) both;
+  --animate-fade-in: fade-in 0.9s ease-out both;
+  --animate-float-slow: float-slow 14s ease-in-out infinite;
+  --animate-float-slower: float-slower 22s ease-in-out infinite;
+  --animate-shimmer: shimmer 2.8s linear infinite;
+  --animate-pulse-ring: pulse-ring 2.4s ease-out infinite;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(4%, -6%, 0) scale(1.12);
+  }
+}
+
+@keyframes float-slower {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1.05);
+  }
+  50% {
+    transform: translate3d(-5%, 5%, 0) scale(0.94);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 oklch(from var(--accent) l c h / 0.35);
+  }
+  70% {
+    box-shadow: 0 0 0 9px oklch(from var(--accent) l c h / 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 oklch(from var(--accent) l c h / 0);
+  }
+}
+
+body {
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* Display headings get the Sora face + tighter, more confident tracking */
+h1,
+h2,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+/* ---------- Signature surfaces ---------- */
+
+/* M3 top app bar / surface panel: flat white container with a hairline
+   outline and a light blur (Google app bars blur subtly on scroll). */
+.glass {
+  background: oklch(from var(--surface) l c h / 0.92);
+  backdrop-filter: blur(12px) saturate(1.4);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  border: 1px solid oklch(from var(--foreground) l c h / 0.1);
+}
+
+/* Pulsing highlight for the map leg selected from the route table. Leaflet
+   renders polylines as SVG paths, so the className lands on the path and we
+   can animate its stroke. */
+.leg-pulse {
+  animation: leg-pulse 1.1s ease-in-out 4;
+}
+@keyframes leg-pulse {
+  0%,
+  100% {
+    stroke-opacity: 0.95;
+    stroke-width: 8;
+  }
+  50% {
+    stroke-opacity: 0.3;
+    stroke-width: 13;
+  }
+}
+
+/* Scroll shadows for scrollable areas (audit lists): fades tinted with the
+   glass surface color so they blend on any background. */
+.scroll-fade-top,
+.scroll-fade-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2rem;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+.scroll-fade-top {
+  top: 0;
+  background: linear-gradient(
+    to bottom,
+    oklch(from var(--background) l c h / 0.8),
+    transparent
+  );
+}
+.scroll-fade-bottom {
+  bottom: 0;
+  background: linear-gradient(
+    to top,
+    oklch(from var(--background) l c h / 0.8),
+    transparent
+  );
+}
+
+/* Horizontal siblings for single-line scroll rows (mobile chip filters):
+   fades tinted with the page background so they blend on any surface. */
+.scroll-fade-left,
+.scroll-fade-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2rem;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+  z-index: 1;
+}
+.scroll-fade-left {
+  left: 0;
+  background: linear-gradient(
+    to right,
+    oklch(from var(--background) l c h / 0.9),
+    transparent
+  );
+}
+.scroll-fade-right {
+  right: 0;
+  background: linear-gradient(
+    to left,
+    oklch(from var(--background) l c h / 0.9),
+    transparent
+  );
+}
+
+/* Hide the scrollbar on touch-scrollable rows (the fades signal scrollability) */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* M3 headlines are solid on-surface/primary text — no gradient fills.
+   The class name stays (used across pages) but renders as primary color. */
+.text-gradient {
+  color: var(--accent);
+}
+
+/* M3 divider: flat 1px hairline in the outline color */
+.hairline-gradient {
+  height: 1px;
+  background: var(--border);
+}
+
+/* M3 interactive card: elevation 1 → 2 on hover (M3 state layer added by
+   .tl-card). No accent glow rings. */
+.card-lift {
+  transition:
+    transform 0.2s cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+.card-lift:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 2px 0 rgba(0, 0, 0, 0.2),
+    0 2px 6px 2px rgba(0, 0, 0, 0.12),
+    0 1px 2px 0 rgba(0, 0, 0, 0.24);
+}
+
+/* ---------- M3 cards (elevated + state layer) ----------
+   Resting state: M3 "elevated card" — flat surface, elevation-1 shadow, no
+   border. Hover: elevation 2 shadow plus an 8% on-surface state layer, the
+   standard M3/Google state response. */
+
+.tl-card {
+  position: relative;
+  background: var(--surface);
+  box-shadow: var(--surface-shadow);
+  transition:
+    transform 0.2s cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+.tl-card:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 2px 0 rgba(0, 0, 0, 0.2),
+    0 2px 6px 2px rgba(0, 0, 0, 0.12),
+    0 1px 2px 0 rgba(0, 0, 0, 0.24);
+}
+/* M3 state layer: an 8% overlay that fades in on hover/press. */
+.tl-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: oklch(from var(--foreground) l c h / 0.08);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.tl-card:hover::after {
+  opacity: 1;
+}
+
+/* Larger hero stat card: M3 tonal ("filled") card — primary-tinted
+   surface-container with a soft corner tint instead of a glow orb. */
+.stat-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-secondary);
+  box-shadow: var(--surface-shadow);
+  transition:
+    transform 0.2s cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+.stat-card:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 2px 0 rgba(0, 0, 0, 0.2),
+    0 2px 6px 2px rgba(0, 0, 0, 0.12),
+    0 1px 2px 0 rgba(0, 0, 0, 0.24);
+}
+/* Soft tint anchored on the card's icon tile — the wash radiates outward
+   from the icon toward a per-category direction, instead of hanging in a
+   card corner. Position = icon center + (--ox, --oy) offset; the gradient
+   center sits opposite the offset so it always fades away from the icon. */
+.stat-card .stat-orb {
+  position: absolute;
+  /* Icon tile center: card padding (1rem, 1.25rem sm+) + half the tile.
+     The card is a fixed flex row, so centering on ~2.6rem left / 50% top
+     lands on the icon at both breakpoints. */
+  left: 2.6rem;
+  top: 50%;
+  width: 18rem;
+  height: 18rem;
+  border-radius: 9999px;
+  pointer-events: none;
+  transform: translate(calc(-50% + var(--ox, 2.25rem)), calc(-50% + var(--oy, -1.75rem)));
+  /* Tint is per-card: pages set `--orb` on the card to vary the shade. */
+  background: radial-gradient(
+    circle at var(--gx, 30%) var(--gy, 70%),
+    color-mix(in oklab, var(--orb, var(--accent)) 22%, transparent),
+    transparent 72%
+  );
+  opacity: 0.8;
+  transition: opacity 0.2s ease;
+}
+.stat-card:hover .stat-orb {
+  opacity: 1;
+}
+/* Direction variants — pages pick one per stat card so the wash blooms from
+   the icon toward a different corner on each one. */
+.stat-card .stat-orb.orb-tl {
+  --ox: -2.25rem;
+  --oy: -1.75rem;
+  --gx: 70%;
+  --gy: 70%;
+}
+.stat-card .stat-orb.orb-bl {
+  --ox: -2.25rem;
+  --oy: 1.75rem;
+  --gx: 70%;
+  --gy: 30%;
+}
+.stat-card .stat-orb.orb-br {
+  --ox: 2.75rem;
+  --oy: 1.75rem;
+  --gx: 30%;
+  --gy: 30%;
+}
+.stat-card .stat-orb.orb-bc {
+  --ox: 1rem;
+  --oy: 2.5rem;
+  --gx: 50%;
+  --gy: 15%;
+}
+/* Default (no modifier, e.g. calendar): blooms up-right from the icon. */
+
+/* ---------- Timeline rail + nodes ---------- */
+
+/* Event node: flat M3 primary dot with a background-colored gap ring. */
+.tl-dot {
+  position: absolute;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 9999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--background);
+}
+
+/* Touch devices: :hover sticks after a tap, which would leave cards stuck
+   lifted. Keep the resting surface where hover doesn't exist. */
+@media (hover: none) {
+  .tl-card:hover,
+  .stat-card:hover,
+  .card-lift:hover {
+    transform: none;
+    box-shadow: var(--surface-shadow);
+  }
+  .tl-card:hover::after {
+    opacity: 0;
+  }
+}
+
+/* ---------- Scroll reveal (JS adds .is-visible via IntersectionObserver) ---------- */
+.reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition:
+    opacity 0.6s cubic-bezier(0.21, 1.02, 0.73, 1),
+    transform 0.6s cubic-bezier(0.21, 1.02, 0.73, 1);
+  transition-delay: var(--reveal-delay, 0ms);
+  will-change: opacity, transform;
+}
+.reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- Collapsible panels (timeline accordion) ----------
+   Height eases via grid-template-rows 0fr→1fr. `visibility` is delayed on
+   close (so the content stays painted while collapsing) and applied
+   immediately on open — this also keeps collapsed panels out of the
+   accessibility tree and tab order. */
+.acc-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.3s ease-out,
+    visibility 0s linear 0.3s;
+}
+.acc-panel.open {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition:
+    grid-template-rows 0.3s ease-out,
+    visibility 0s;
+}
+
+/* ---------- Timeline rail ---------- */
+.timeline-rail {
+  /* M3 divider-style rail: flat on-surface-variant line, no glow */
+  background: oklch(from var(--foreground) l c h / 0.18);
+}
+
+/* ---------- Map + misc ---------- */
+.leaflet-container {
+  height: 100%;
+  width: 100%;
+  z-index: 0;
+}
+
+.trip-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  border: 2px solid white;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  color: white;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* Subtle styled scrollbar for the app shell */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: oklch(from var(--foreground) l c h / 0.18);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: oklch(from var(--foreground) l c h / 0.32);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::selection {
+  background: oklch(from var(--accent) l c h / 0.25);
+}
+
+/* Respect users who prefer less motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* ---------- Mobile drawer ---------- */
+.drawer-panel {
+  animation: drawer-slide-in 0.25s ease-out;
+}
+@keyframes drawer-slide-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-panel {
+    animation: none;
+  }
+}
+
+/* ---------- Font Awesome baseline ----------
+   Minimal rules the react-fontawesome SVGs need without FA's full CSS:
+   inline-block sizing + a baseline offset so icons sit on the text line. */
+.svg-inline--fa {
+  display: inline-block;
+  height: 1em;
+  overflow: visible;
+  vertical-align: -0.125em;
+}

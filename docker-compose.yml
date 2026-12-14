@@ -1,0 +1,104 @@
+# Trip Planner — deployment stack.
+#
+# This file intentionally contains NO values: no credentials, no secrets, no
+# fallback defaults. Every variable reference below must be supplied by
+# whoever runs the stack:
+#
+#   • locally (docker compose): values come from a .env file next to this
+#     file (template: .env.example) — keep that file out of git and off the
+#     NAS. Alternatively export the variables in your shell, or keep the env
+#     file outside the repo and run:
+#       docker compose --env-file ~/secrets/trip-planner.env up -d --build
+#
+#   • Synology / Portainer: values come from the stack's "Environment
+#     variables" section — enter them in the Portainer UI, never in this file.
+#
+# References marked with ":?message" are REQUIRED: the deploy aborts with a
+# clear error if one is missing or empty, instead of silently falling back to
+# an insecure default.
+#
+# Required:
+#   POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB   database credentials
+#   ADMIN_USERNAME / ADMIN_PASSWORD                   /admin login (synced on boot)
+#   AUTH_SECRET                                       session signing key (openssl rand -hex 32)
+#   PUBLIC_URL                                        frontend URL users open (passkey origin check)
+#   NEXT_PUBLIC_API_URL                               public API URL (baked into the web image at build time)
+#   FLIGHT_POLL_WINDOW_DAYS                           days before departure to start flight polling
+# Optional (flight polling stays disabled while AERODATABOX_API_KEY is empty):
+#   AERODATABOX_API_KEY / AERODATABOX_BASE_URL / FLIGHT_POLL_INTERVAL_MIN
+
+name: trip-planner
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:?POSTGRES_USER is required}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
+      POSTGRES_DB: "${POSTGRES_DB:?POSTGRES_DB is required}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      # Fixed wiring, not configuration: the database service is named "db"
+      # and listens on 5432 inside the compose network; the API listens on 4000.
+      PGHOST: db
+      PGPORT: "5432"
+      PORT: "4000"
+      # Same credentials as the db service above.
+      PGUSER: "${POSTGRES_USER}"
+      PGPASSWORD: "${POSTGRES_PASSWORD}"
+      PGDATABASE: "${POSTGRES_DB}"
+      # Admin account for /admin — synced into the database on every API boot.
+      ADMIN_USERNAME: "${ADMIN_USERNAME:?ADMIN_USERNAME is required}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}"
+      # Secret used to sign sessions — generate with: openssl rand -hex 32
+      AUTH_SECRET: "${AUTH_SECRET:?AUTH_SECRET is required}"
+      # Public URL of the frontend — WebAuthn (passkey) origin/RP checks.
+      # Must be exactly the URL users open (no trailing slash), e.g.
+      # https://trip.isabar.org. Passkeys only work on HTTPS or localhost.
+      PUBLIC_URL: "${PUBLIC_URL:?PUBLIC_URL is required}"
+      # AeroDataBox (RapidAPI) flight-status polling — optional.
+      AERODATABOX_API_KEY: "${AERODATABOX_API_KEY}"
+      AERODATABOX_BASE_URL: "${AERODATABOX_BASE_URL}"
+      FLIGHT_POLL_INTERVAL_MIN: "${FLIGHT_POLL_INTERVAL_MIN}"
+      FLIGHT_POLL_WINDOW_DAYS: "${FLIGHT_POLL_WINDOW_DAYS:?FLIGHT_POLL_WINDOW_DAYS is required}"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        # Public API URL as seen by browsers, e.g. https://trip-api.isabar.org.
+        # Next.js bakes NEXT_PUBLIC_* values into the client bundle at BUILD
+        # time: set this before the first build — changing it later requires
+        # rebuilding the web image.
+        NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}"
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # Fixed wiring: uploads live in the webuploads volume (mounted below)
+      # and are served same-origin by the Next server at /uploads/<name>.
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - webuploads:/app/uploads
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  webuploads:

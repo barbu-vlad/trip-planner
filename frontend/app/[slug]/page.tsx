@@ -1,0 +1,753 @@
+"use client";
+
+import { useState, type CSSProperties, type ReactNode } from "react";
+import { Card, Chip } from "@heroui/react";
+import { Skeleton } from "@/components/Skeleton";
+import { useTripData } from "@/lib/useTripData";
+import { useTrip } from "@/lib/trip";
+import { useAuth } from "@/lib/auth";
+import { TimelineAccordion } from "@/components/TimelineAccordion";
+import EditLink from "@/components/EditLink";
+import Reveal from "@/components/Reveal";
+import { fmtDate, money, tripDateLabel } from "@/lib/types";
+import type { Accommodation, Activity, Flight, Transport } from "@/lib/types";
+import { Icon, type IconName } from "@/components/Icon";
+import { useRouteLegs, fmtDuration, type TravelLeg } from "@/lib/useRouteLegs";
+
+type EventPayload =
+  | { kind: "flight"; flight: Flight }
+  | { kind: "checkout"; stay: Accommodation }
+  | { kind: "activity"; activity: Activity }
+  | { kind: "checkin"; stay: Accommodation };
+
+type EventType = "flight" | "checkout" | "checkin" | "activity" | "transport";
+
+type TimelineEvent = {
+  date: string | null;
+  order: number;
+  kind: EventType;
+  node: ReactNode;
+  /** Key of the routed waypoint this event corresponds to (flights have no
+   *  coordinates, so they carry none). Used to attach the driving leg that
+   *  arrives at this event. */
+  wpKey?: string;
+};
+
+
+
+const NIGHT_LABEL = (n: number | null) =>
+  `${n ?? 0} night${Number(n) === 1 ? "" : "s"}`;
+
+/** Corner-tint shades cycled across the itinerary stat cards — M3-friendly
+ *  hues (Google blue, teal, purple, amber, green) so no two neighbours match. */
+const STAT_TINTS = ["#0B57D0", "#00695C", "#6750A4", "#B06000", "#146C2E"];
+
+/** Orb corner per stat category (CSS variants in globals.css). Empty string
+ *  = default top-right. Every category gets a distinct corner/edge. */
+const STAT_ORB_POS: Partial<Record<IconName, string>> = {
+  calendar: "", // top-right (default)
+  bed: "orb-tl", // top-left
+  car: "orb-br", // bottom-right
+  pin: "orb-bl", // bottom-left
+  plane: "orb-bc", // bottom-center
+};
+
+const activityIcon = (category: string | null): IconName =>
+  category === "transport" ? "car" : category === "nature" ? "mountain" : "pin";
+
+/** Timeline type filter: one toggle per event category. All active by
+ *  default; toggling one off hides that kind of card from the timeline. */
+const TYPE_FILTERS: { kind: EventType; icon: IconName; label: string }[] = [
+  { kind: "flight", icon: "plane", label: "Flights" },
+  { kind: "checkout", icon: "suitcase", label: "Check out" },
+  { kind: "checkin", icon: "bed", label: "Check in" },
+  { kind: "activity", icon: "pin", label: "Activities" },
+  { kind: "transport", icon: "car", label: "Transports" },
+];
+
+const filterChipCls = (active: boolean) =>
+  `inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm transition-all ${
+    active
+      ? "bg-accent text-accent-foreground shadow-md shadow-accent/25"
+      : "bg-foreground/[0.05] hover:bg-foreground/[0.1] dark:bg-foreground/[0.08] dark:hover:bg-foreground/[0.14]"
+  }`;
+
+export default function ItineraryPage() {
+  const { accommodations, flights, transports, activities, loading, error } = useTripData();
+  const { trip, slug, loading: tripsLoading } = useTrip();
+  const { user, canEdit } = useAuth();
+  const editable = canEdit(slug);
+  // Event kinds currently hidden by the type filter (empty = show all).
+  const [hiddenTypes, setHiddenTypes] = useState<Set<EventType>>(new Set());
+  const toggleType = (kind: EventType) =>
+    setHiddenTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
+  // Deep link into the costs editor for one item: /<slug>/costs?edit=<kind>:<id>.
+  const editHref = (kind: string, id: number) =>
+    editable ? `/${slug}/costs?edit=${kind}:${id}` : undefined;
+
+  // Road distance / driving time between consecutive stops (shared OSRM
+  // routing with the map page; empty until loaded or if OSRM is unreachable).
+  const { legs, waypoints } = useRouteLegs({ accommodations, activities, transports, loading });
+
+  if (loading || (!trip && tripsLoading))
+    return (
+      /* Page skeleton: hero, stat-card row, then day sections with cards */
+      <div className="flex flex-col gap-8">
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="h-12 w-2/3 rounded-xl" />
+          <Skeleton className="h-3.5 w-full max-w-xl" />
+        </div>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-20 rounded-3xl" />
+          ))}
+        </div>
+        <div className="flex flex-col gap-6 pl-6">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex flex-col gap-2.5">
+              <Skeleton className="h-7 w-44 rounded-full" />
+              <Skeleton className="h-16 w-full rounded-2xl" />
+              <Skeleton className="h-16 w-11/12 rounded-2xl" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+
+  if (slug && !trip)
+    return (
+      <Card className="bg-danger/10 p-6">
+        <h1 className="font-display text-xl font-bold">
+          {user ? "Trip unavailable" : "Sign in to view this trip"}
+        </h1>
+        <p className="mt-1 text-sm text-muted">
+          {user
+            ? `The trip /${slug} doesn't exist or isn't assigned to your account. Ask an admin to assign you.`
+            : "Trips are private — sign in (or create a passkey account) and an admin needs to assign the trip to you."}
+        </p>
+      </Card>
+    );
+
+  if (error)
+    return (
+      <Card className="bg-danger/10 p-4">
+        <p className="text-danger">Could not reach the API: {error}</p>
+        <p className="mt-1 text-sm text-muted">
+          Make sure the backend is running and reachable.
+        </p>
+      </Card>
+    );
+
+  // The accommodation that is active on a given date, used to show
+  // "doing this activity while staying at X" context on activity cards.
+  // The check-in day itself is excluded: activities on that day happen
+  // before arriving (the check-in card follows them in the timeline).
+  const stayOn = (date: string | null): Accommodation | null => {
+    if (!date) return null;
+    return (
+      accommodations.find(
+        (a) =>
+          a.check_in &&
+          a.check_out &&
+          date > a.check_in &&
+          date < a.check_out
+      ) ?? null
+    );
+  };
+
+  // Build a single chronological list mixing flights, check-outs,
+  // activities and check-ins. `order` fixes the sequence within one day.
+  // An arrival flight (its date matches a stay's check-in) goes first:
+  // flight -> check out -> activity -> check in. A departure flight
+  // (its date matches a stay's check-out) goes last, after the check-out
+  // and the car-return activity: check out -> activity -> check in -> flight.
+  const events: TimelineEvent[] = [];
+
+  for (const f of flights) {
+    const isArrival = accommodations.some((a) => a.check_in === f.flight_date);
+    const isDeparture = accommodations.some((a) => a.check_out === f.flight_date);
+    events.push({
+      date: f.flight_date,
+      order: isDeparture && !isArrival ? 4 : 0,
+      kind: "flight",
+      node: <FlightCard flight={f} editHref={editHref("flights", f.id)} />,
+    });
+  }
+
+  for (const a of accommodations) {
+    if (a.check_out)
+      events.push({ date: a.check_out, order: 1, kind: "checkout", wpKey: `checkout-${a.id}`, node: <CheckOutCard stay={a} editHref={editHref("accommodations", a.id)} /> });
+    if (a.check_in)
+      events.push({ date: a.check_in, order: 3, kind: "checkin", wpKey: `checkin-${a.id}`, node: <CheckInCard stay={a} editHref={editHref("accommodations", a.id)} /> });
+  }
+
+  for (const act of activities) {
+    events.push({
+      date: act.activity_date,
+      order: 2,
+      kind: "activity",
+      wpKey: `activity-${act.id}`,
+      node: <ActivityCard activity={act} stay={stayOn(act.activity_date)} editHref={editHref("activities", act.id)} />,
+    });
+  }
+
+  for (const t of transports) {
+    events.push({
+      date: t.transport_date,
+      order: 2,
+      kind: "transport",
+      wpKey: `transport-${t.id}`,
+      node: <TransportCard transport={t} editHref={editHref("transports", t.id)} />,
+    });
+  }
+
+  events.sort((x, y) => {
+    if (x.date === y.date) return x.order - y.order;
+    if (!x.date) return 1;
+    if (!y.date) return -1;
+    return x.date.localeCompare(y.date);
+  });
+
+  // Apply the type filter before grouping into days.
+  const visibleEvents = events.filter((ev) => !hiddenTypes.has(ev.kind));
+
+  // Group events into per-day sections: each day renders as one block with a
+  // sticky date header, so the day stays visible while its events scroll
+  // (the modern itinerary-app pattern).
+  // Waypoint index lookup: legs[i] is the drive between waypoint i and i+1,
+  // so the connector shown above an event is legs[waypointIndex - 1].
+  const wpIndex = new Map(waypoints.map((w, i) => [w.key, i]));
+  const days: {
+    key: string;
+    date: string | null;
+    label: string;
+    events: { id: string; node: ReactNode; leg: TravelLeg | null }[];
+  }[] = [];
+  visibleEvents.forEach((ev, i) => {
+    let day = days[days.length - 1];
+    if (!day || day.date !== ev.date) {
+      day = {
+        key: `day-${ev.date ?? "tbd"}-${i}`,
+        date: ev.date,
+        label: ev.date ? fmtDate(ev.date) : "To be planned",
+        events: [],
+      };
+      days.push(day);
+    }
+    const wi = ev.wpKey ? wpIndex.get(ev.wpKey) : undefined;
+    const leg = wi !== undefined && wi >= 1 ? legs[wi - 1] ?? null : null;
+    day.events.push({ id: `event-${i}`, node: ev.node, leg });
+  });
+
+  // Days covered by the trip dates (fallback: span of dated events).
+  const dayCount = (() => {
+    if (trip?.start_date && trip?.end_date) {
+      const s = new Date(trip.start_date + "T00:00:00").getTime();
+      const e = new Date(trip.end_date + "T00:00:00").getTime();
+      return Math.round((e - s) / 86_400_000) + 1;
+    }
+    const dates = new Set<string>();
+    for (const f of flights) if (f.flight_date) dates.add(f.flight_date);
+    for (const a of activities) if (a.activity_date) dates.add(a.activity_date);
+    for (const t of transports) if (t.transport_date) dates.add(t.transport_date);
+    for (const a of accommodations) {
+      if (a.check_in) dates.add(a.check_in);
+      if (a.check_out) dates.add(a.check_out);
+    }
+    return dates.size || 1;
+  })();
+
+  const stats: { icon: IconName; label: string; value: number }[] = [
+    { icon: "calendar", label: "Days", value: dayCount },
+    { icon: "bed", label: "Stays", value: accommodations.length },
+    { icon: "car", label: "Transports", value: transports.length },
+    { icon: "pin", label: "Activities", value: activities.length },
+    { icon: "plane", label: "Flights", value: flights.length },
+  ];
+
+  // Hero chips come from the trip record; the crew is the list of users
+  // the admin assigned to the trip. Flight chips are derived from the
+  // flights list — a trip can have several bookings (different planes,
+  // refs or travelers).
+  const crew = (trip?.assigned_users ?? []).map((u) => u.fullName).join(" · ");
+  const flightChips = [
+    ...new Set(
+      flights
+        .map((f) => [f.airline, f.code, f.booking_ref].filter(Boolean).join(" "))
+        .filter(Boolean)
+    ),
+  ].slice(0, 3);
+  const chips = [
+    crew && { icon: "users" as IconName, text: crew },
+    ...flightChips.map((text) => ({ icon: "plane" as IconName, text })),
+    trip?.transport && { icon: "car" as IconName, text: trip.transport },
+  ].filter(Boolean) as { icon: IconName; text: string }[];
+
+  return (
+    <div className="flex flex-col gap-8">
+      {/* ---------- Hero ---------- */}
+      <Reveal>
+        <div className="flex flex-col gap-3">
+          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-accent">
+            {trip ? tripDateLabel(trip) : ""}
+          </p>
+          <h1 className="font-display text-4xl font-bold leading-tight sm:text-5xl">
+            {trip?.title || "Trip"}{" "}
+            {trip?.subtitle && <span className="text-gradient">{trip.subtitle}</span>}
+          </h1>
+          {chips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+              {chips.map((c) => (
+                <span
+                  key={c.text}
+                  className="glass inline-flex items-center gap-1.5 rounded-full px-3 py-1"
+                >
+                  <Icon name={c.icon} /> {c.text}
+                </span>
+              ))}
+            </div>
+          )}
+          <p className="max-w-xl text-sm text-muted">
+            Day-by-day timeline — flights, stays and activities sorted by date.
+            Tap a card to expand its photo and details.
+          </p>
+        </div>
+      </Reveal>
+
+      {/* ---------- Stat cards ----------
+          Each card gets a different corner-tint shade (cycled deterministically
+          so the row looks varied without random hydration flicker). */}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+        {stats.map((s, i) => {
+          const tint = STAT_TINTS[i % STAT_TINTS.length];
+          return (
+            <Reveal key={s.label} delay={i * 70}>
+              <div
+                className="stat-card group flex items-center gap-3 rounded-3xl p-4 sm:gap-3.5 sm:p-5"
+                style={{ "--orb": tint } as CSSProperties}
+              >
+                {/* Soft orb tinted per card and placed in a category-specific
+                    corner so no two cards share the same spot */}
+                <span
+                  aria-hidden
+                  className={`stat-orb ${STAT_ORB_POS[s.icon] ?? ""}`}
+                />
+                <span
+                  className="relative flex size-10 shrink-0 items-center justify-center rounded-2xl text-lg ring-1 ring-inset ring-foreground/10 transition-transform duration-300 group-hover:-rotate-3 group-hover:scale-110 sm:size-12 sm:text-xl"
+                  style={{
+                    backgroundColor: `color-mix(in oklab, ${tint} 12%, transparent)`,
+                    color: tint,
+                  }}
+                >
+                  <Icon name={s.icon} />
+                </span>
+                <span className="relative flex flex-col leading-tight">
+                  <span className="font-display text-xl font-bold tracking-tight sm:text-2xl">
+                    {s.value}
+                  </span>
+                  <span className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+                    {s.label}
+                  </span>
+                </span>
+              </div>
+            </Reveal>
+          );
+        })}
+      </div>
+
+      {/* ---------- Type filter ----------
+          One toggle chip per event category; tapping hides/shows that kind
+          of card across the whole timeline. */}
+      <Reveal>
+        <div
+          role="group"
+          aria-label="Filter timeline by type"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {TYPE_FILTERS.map((tf) => {
+            const active = !hiddenTypes.has(tf.kind);
+            return (
+              <button
+                key={tf.kind}
+                type="button"
+                onClick={() => toggleType(tf.kind)}
+                aria-pressed={active}
+                className={filterChipCls(active)}
+              >
+                <Icon name={tf.icon} /> {tf.label}
+              </button>
+            );
+          })}
+          {hiddenTypes.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setHiddenTypes(new Set())}
+              className="cursor-pointer rounded-full px-3 py-1.5 text-sm font-medium text-accent transition-colors hover:bg-accent/10"
+            >
+              Show all
+            </button>
+          )}
+        </div>
+      </Reveal>
+
+      {/* ---------- Timeline ----------
+          One section per day. The date pill is a direct child of the section
+          and `sticky`, so it pins under the site header while that day's
+          events scroll past; the pulse node marks the day on the rail. */}
+      <div className="relative ml-1 flex flex-col border-l-2 border-foreground/10">
+        {/* Gradient rail: a thin strip laid over the container's left border */}
+        <span
+          aria-hidden
+          className="timeline-rail absolute -left-[2px] top-0 bottom-0 w-[2px]"
+        />
+        {days.map((day) => (
+          <section key={day.key} className="relative">
+            <span
+              aria-hidden
+              className="absolute -left-[9px] top-[30px] h-4 w-4 animate-pulse-ring rounded-full bg-accent ring-4 ring-background"
+            />
+            <h2 className="glass sticky top-[74px] z-10 ml-6 mt-6 inline-flex w-fit items-center gap-2 rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-foreground/80 shadow-sm">
+              {day.label}
+              <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-accent">
+                {day.events.length} {day.events.length === 1 ? "item" : "items"}
+              </span>
+            </h2>
+            {day.events.map((ev) => (
+              <div key={ev.id}>
+                {/* Driving connector between the previous stop and this card
+                    (road distance + estimated time, same OSRM data as the map) */}
+                {ev.leg && (
+                  <div className="relative ml-6 flex items-center gap-1.5 pl-6 pt-1 text-xs text-muted">
+                    <span
+                      aria-hidden
+                      className="absolute -left-[5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-foreground/20"
+                    />
+                    <Icon name="car" className="text-[10px] opacity-70" />
+                    <span className="tabular-nums">
+                      {Math.round(ev.leg.km)} km · ~{fmtDuration(ev.leg.minutes)} drive
+                    </span>
+                  </div>
+                )}
+                <Reveal className="relative py-2 pl-6">
+                  <span className="tl-dot -left-[6px] top-[21px]" />
+                  {ev.node}
+                </Reveal>
+              </div>
+            ))}
+          </section>
+        ))}
+        {days.length === 0 && (
+          <p className="ml-6 mt-6 text-sm text-muted">
+            Nothing matches the current filters — turn some types back on.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const hhmm = (s?: string | null) => (s && s.length >= 16 ? s.slice(11, 16) : null);
+
+const updatedLabel = (by?: string | null, at?: string | null) =>
+  by && at
+    ? `Updated by ${by} · ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
+    : null;
+
+function FlightStatusChip({ flight: f }: { flight: Flight }) {
+  if (!f.status) return null;
+  const s = f.status.toLowerCase();
+  if (s === "cancelled")
+    return (
+      <Chip size="sm" color="danger" variant="soft">
+        Cancelled
+      </Chip>
+    );
+  if (s === "diverted")
+    return (
+      <Chip size="sm" color="danger" variant="soft">
+        Diverted
+      </Chip>
+    );
+  if (Number(f.delay_min) > 0)
+    return (
+      <Chip size="sm" color="warning" variant="soft">
+        Delayed {f.delay_min} min
+      </Chip>
+    );
+  if (s === "landed")
+    return (
+      <Chip size="sm" variant="soft">
+        Landed
+      </Chip>
+    );
+  if (s === "active" || s === "en-route" || s === "enroute")
+    return (
+      <Chip size="sm" color="accent" variant="soft">
+        En route
+      </Chip>
+    );
+  return (
+    <Chip size="sm" variant="soft">
+      {(s === "scheduled" || s === "expected") ? "On schedule" : f.status}
+    </Chip>
+  );
+}
+
+function FlightCard({ flight: f, editHref }: { flight: Flight; editHref?: string }) {
+  const { trip } = useTrip();
+  const cur = trip?.currency || "RON";
+  // Seed data uses "-" as a "time not booked yet" placeholder.
+  const dep = f.dep_time && f.dep_time !== "-" ? f.dep_time : null;
+  const arr = f.arr_time && f.arr_time !== "-" ? f.arr_time : null;
+  const depEst = hhmm(f.dep_estimated);
+  const arrEst = hhmm(f.arr_estimated);
+  const depAct = hhmm(f.dep_actual);
+  const arrAct = hhmm(f.arr_actual);
+  const schedDep = hhmm(f.dep_sched);
+  const schedArr = hhmm(f.arr_sched);
+  // Only surface estimates/actuals that differ from the scheduled times.
+  const showDepEst = depEst && depEst !== schedDep;
+  const showArrEst = arrEst && arrEst !== schedArr;
+  const hasLive = Boolean(depAct || arrAct || showDepEst || showArrEst);
+  const logistics = [
+    f.dep_terminal && `Terminal ${f.dep_terminal}`,
+    f.dep_gate && `Gate ${f.dep_gate}`,
+    f.arr_gate && `Arr. gate ${f.arr_gate}`,
+    f.arr_baggage && `Baggage ${f.arr_baggage}`,
+  ].filter(Boolean);
+  return (
+    <Card className="tl-card group overflow-hidden">
+      {/* Category label — top-left Chip with the category's icon; the title
+          itself no longer carries the ✈️. */}
+      <div className="mb-2">
+        <Chip size="sm" variant="soft">
+          <Icon name="plane" className="mr-1" /> Flight
+        </Chip>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-display text-base font-semibold">{f.code}</span>
+        <span className="flex items-center gap-1.5">
+          <FlightStatusChip flight={f} />
+          <Chip size="sm" color="accent" variant="soft">
+            {f.airline}
+          </Chip>
+          {editHref && <EditLink href={editHref} />}
+        </span>
+      </div>
+      <p className="mt-1 text-sm text-muted">{f.route}</p>
+      <p className="text-sm">
+        {dep ? `dep ${dep}` : ""}
+        {dep && arr ? " · " : ""}
+        {arr ? `arr ${arr}` : ""}
+        {!dep && !arr && !f.dep_sched && !f.arr_sched ? "times TBC" : ""}
+        {!dep && !arr && (f.dep_sched || f.arr_sched)
+          ? `${schedDep ? `dep ${schedDep}` : ""}${schedDep && schedArr ? " · " : ""}${schedArr ? `arr ${schedArr}` : ""}`
+          : ""}
+      </p>
+      {hasLive && (
+        <p className="text-sm text-muted">
+          {(depAct || arrAct ? "actual" : "estimated") + ": "}
+          {[
+            depAct && `dep ${depAct}`,
+            arrAct && `arr ${arrAct}`,
+            !depAct && showDepEst && `dep ${depEst}`,
+            !arrAct && showArrEst && `arr ${arrEst}`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
+      {logistics.length > 0 && (
+        <p className="text-xs text-muted">{logistics.join(" · ")}</p>
+      )}
+      {f.schedule_note && (
+        <p className="mt-1 rounded-md bg-warning/10 px-2 py-1 text-xs text-warning">
+          <Icon name="warning" className="mr-1" /> {f.schedule_note}
+        </p>
+      )}
+      <p className="text-sm font-semibold">
+        {money(f.cost_ron, cur)}
+        {(() => {
+          const n = f.assignments?.length || trip?.assigned_users?.length || 0;
+          return n > 0 ? ` (${n} person${n === 1 ? "" : "s"})` : "";
+        })()}
+        {f.booking_ref ? ` · ref ${f.booking_ref}` : ""}
+      </p>
+      {f.notes && <p className="text-xs text-muted">{f.notes}</p>}
+      {f.last_checked && (
+        <p className="mt-1 text-[11px] text-muted/70">
+          status checked{" "}
+          {new Date(f.last_checked).toLocaleString("en-GB", {
+            day: "numeric",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+function CheckOutCard({ stay: a, editHref }: { stay: Accommodation; editHref?: string }) {
+  const { trip } = useTrip();
+  const cur = trip?.currency || "RON";
+  return (
+    <TimelineAccordion
+      category={{ icon: "suitcase", label: "Check out" }}
+      title={a.name}
+      subtitle={a.location}
+      editHref={editHref}
+      chips={
+        <Chip size="sm" variant="soft">
+          moving day
+        </Chip>
+      }
+      image={a.image_url}
+      imageCredit="Photo: Booking.com"
+      updated={updatedLabel(a.updated_by, a.updated_at)}
+    >
+      {a.address && <p className="text-sm text-muted">{a.address}</p>}
+      {a.notes && <p className="mt-1 text-sm">{a.notes}</p>}
+      {a.details && <p className="mt-1 text-sm text-muted">{a.details}</p>}
+    </TimelineAccordion>
+  );
+}
+
+function CheckInCard({ stay: a, editHref }: { stay: Accommodation; editHref?: string }) {
+  const { trip } = useTrip();
+  const cur = trip?.currency || "RON";
+  return (
+    <TimelineAccordion
+      category={{ icon: "bed", label: "Check in" }}
+      title={a.name}
+      subtitle={a.location}
+      editHref={editHref}
+      chips={
+        <Chip size="sm" variant="soft">
+          {NIGHT_LABEL(a.nights)}
+        </Chip>
+      }
+      image={a.image_url}
+      imageCredit="Photo: Booking.com"
+      updated={updatedLabel(a.updated_by, a.updated_at)}
+    >
+      {a.address && <p className="text-sm text-muted">{a.address}</p>}
+      {a.notes && <p className="mt-1 text-sm">{a.notes}</p>}
+      {a.details && <p className="mt-1 text-sm text-muted">{a.details}</p>}
+      <p className="mt-2 text-sm font-semibold">{money(a.cost_ron, cur)}</p>
+      {a.booking_url && (
+        <a
+          href={a.booking_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-1 inline-block text-sm text-accent underline"
+        >
+          Booking site ↗
+        </a>
+      )}
+    </TimelineAccordion>
+  );
+}
+
+function ActivityCard({
+  activity: act,
+  stay,
+  editHref,
+}: {
+  activity: Activity;
+  stay: Accommodation | null;
+  editHref?: string;
+}) {
+  const { trip } = useTrip();
+  const cur = trip?.currency || "RON";
+  return (
+    <TimelineAccordion
+      category={{
+        icon: activityIcon(act.category),
+        label: act.category || "activity",
+      }}
+      title={act.title}
+      editHref={editHref}
+      image={act.image_url}
+      imageCredit={
+        act.source_url ? (
+          <>
+            Photo via Wikipedia / Wikimedia Commons ·{" "}
+            <a
+              href={act.source_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-accent underline"
+            >
+              read more ↗
+            </a>
+          </>
+        ) : (
+          "Photo via Wikipedia / Wikimedia Commons"
+        )
+      }
+      updated={updatedLabel(act.updated_by, act.updated_at)}
+    >
+      {act.description && <p className="text-sm text-muted">{act.description}</p>}
+      {act.details && <p className="mt-2 text-sm">{act.details}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {stay && (
+          <Chip size="sm" variant="soft">
+            <Icon name="bed" className="mr-1" /> while staying at {stay.name}
+          </Chip>
+        )}
+        {Number(act.cost_ron) > 0 && (
+          <span className="text-xs font-semibold">{money(act.cost_ron, cur)}</span>
+        )}
+      </div>
+    </TimelineAccordion>
+  );
+}
+const TRANSPORT_ICONS: Record<string, IconName> = {
+  car: "car",
+  taxi: "taxi",
+  ferry: "ship",
+  train: "train",
+  bus: "bus",
+};
+
+function TransportCard({ transport: t, editHref }: { transport: Transport; editHref?: string }) {
+  const { trip } = useTrip();
+  const cur = trip?.currency || "RON";
+  const assigned = (t.assignments ?? [])
+    .map((a) => `${a.fullName} (${money(a.cost_ron, cur)})`)
+    .join(" · ");
+  return (
+    <TimelineAccordion
+      category={{
+        icon: TRANSPORT_ICONS[t.category || ""] || "compass",
+        label: t.category || "transport",
+      }}
+      editHref={editHref}
+      title={t.title}
+      chips={
+        <Chip size="sm" variant="soft">
+          {money(t.cost_ron, cur)}
+        </Chip>
+      }
+      image={t.image_url}
+      updated={updatedLabel(t.updated_by, t.updated_at)}
+    >
+      {t.description && <p className="text-sm text-muted">{t.description}</p>}
+      {t.details && <p className="mt-2 text-sm">{t.details}</p>}
+      {t.notes && <p className="mt-1 text-sm text-muted">{t.notes}</p>}
+      {assigned && (
+        <div className="mt-2 flex items-center gap-1.5 text-xs text-muted/80">
+          <Icon name="car" /> {assigned}
+        </div>
+      )}
+    </TimelineAccordion>
+  );
+}
