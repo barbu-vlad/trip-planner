@@ -89,7 +89,7 @@ services:
         NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}"
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3030:3000"
     environment:
       # Fixed wiring: uploads live in the webuploads volume (mounted below)
       # and are served same-origin by the Next server at /uploads/<name>.
