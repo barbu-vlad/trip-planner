@@ -346,12 +346,13 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
 
   return (
     <>
-      {/* Floating toggle */}
+      {/* Floating toggle — on mobile it sits above the bottom dock (h-14 +
+          12px margin + safe-area inset); from sm: up it returns to the corner. */}
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-label={open ? "Close assistant" : "Open booking assistant"}
-        className="fixed bottom-5 right-5 z-50 flex items-center justify-center rounded-full shadow-xl shadow-foreground/20 transition hover:scale-105 active:scale-95"
+        className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-5 z-50 flex items-center justify-center rounded-full shadow-xl shadow-foreground/20 transition hover:scale-105 active:scale-95 sm:bottom-5"
         style={{
           width: 60,
           height: 60,
@@ -368,9 +369,11 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         )}
       </button>
 
+      {/* Panel — above the raised toggle button on mobile (dock + button
+          height); plain bottom-24 from sm: up. */}
       {open && (
         <div
-          className="fixed bottom-24 right-5 z-50 flex max-h-[82vh] w-[min(30rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-3xl border border-foreground/15 bg-background/95 shadow-2xl backdrop-blur-xl"
+          className="fixed bottom-[calc(9.75rem+env(safe-area-inset-bottom))] right-5 z-50 flex max-h-[70vh] w-[min(30rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-3xl border border-foreground/15 bg-background/95 shadow-2xl backdrop-blur-xl sm:bottom-24 sm:max-h-[82vh]"
           role="dialog"
           aria-label="Booking assistant"
         >
