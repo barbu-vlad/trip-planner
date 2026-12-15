@@ -27,6 +27,14 @@ export class AppConfigService {
     return Number.isFinite(n) ? Math.max(0, n) : 7;
   })();
 
+  // MCP server (ChatGPT / Claude connectors). Empty = MCP endpoint disabled.
+  // The token is a shared secret: whoever holds it gets full API access.
+  readonly mcpToken = (process.env.MCP_TOKEN || "").trim();
+
+  // In-app booking assistant (Anthropic Messages API). Empty key = disabled.
+  readonly anthropicApiKey = (process.env.ANTHROPIC_API_KEY || "").trim();
+  readonly anthropicModel = (process.env.ANTHROPIC_MODEL || "claude-haiku-5-5").trim();
+
   constructor() {
     if (this.adminPass === "scotland2027") {
       console.warn(

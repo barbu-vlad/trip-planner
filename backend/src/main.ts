@@ -8,6 +8,7 @@ import { AuthService } from "./auth/auth.service";
 import { SeedService } from "./seed/seed.service";
 import { FlightPollerService } from "./flights/flights.service";
 import { RatesService } from "./rates/rates.service";
+import { McpService } from "./mcp/mcp.service";
 import { HttpExceptionFilter } from "./common/http-exception.filter";
 
 /**
@@ -21,10 +22,22 @@ async function bootstrap() {
 
   // Open CORS, same as the original app.use(cors()).
   app.enableCors();
-  // 1mb JSON bodies (avatar/logo data URLs). Registered before Nest's
-  // internal parser, so it wins: express.json skips bodies that are
-  // already parsed, and the limit here is the one that applies.
-  app.use(express.json({ limit: "1mb" }));
+
+  // MCP endpoint (POST /api/mcp) — mounted as a RAW express route before the
+  // JSON body parser, because the MCP SDK transport reads the request stream
+  // itself (an already-parsed body would break it).
+  const rawApp = app.getHttpAdapter().getInstance() as express.Express;
+  rawApp.post("/api/mcp", (req, res) => {
+    app.get(McpService).handle(req, res).catch((e) => {
+      if (!res.headersSent) res.status(500).json({ error: "MCP error" });
+      console.error("[mcp]", e);
+    });
+  });
+
+  // 6mb JSON bodies (avatar/logo data URLs, assistant chat images).
+  // Registered before Nest's internal parser, so it wins: express.json skips
+  // bodies that are already parsed, and the limit here is the one that applies.
+  app.use(express.json({ limit: "6mb" }));
   app.setGlobalPrefix("api");
   // Every error leaves as { error: "<message>" } — the shape the frontend
   // has always parsed.

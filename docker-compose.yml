@@ -74,6 +74,13 @@ services:
       AERODATABOX_BASE_URL: "${AERODATABOX_BASE_URL}"
       FLIGHT_POLL_INTERVAL_MIN: "${FLIGHT_POLL_INTERVAL_MIN}"
       FLIGHT_POLL_WINDOW_DAYS: "${FLIGHT_POLL_WINDOW_DAYS:?FLIGHT_POLL_WINDOW_DAYS is required}"
+      # MCP server (ChatGPT/Claude connectors at https://<api-host>/api/mcp).
+      # Shared-secret bearer token — generate with: openssl rand -hex 32.
+      # Empty = MCP endpoint disabled.
+      MCP_TOKEN: "${MCP_TOKEN}"
+      # In-app booking assistant (Anthropic). Empty ANTHROPIC_API_KEY disables it.
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
+      ANTHROPIC_MODEL: "${ANTHROPIC_MODEL:-claude-haiku-5-5}"
     depends_on:
       db:
         condition: service_healthy

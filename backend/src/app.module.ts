@@ -6,6 +6,8 @@ import { TripsModule } from "./trips/trips.module";
 import { CostsModule } from "./costs/costs.module";
 import { RatesModule } from "./rates/rates.module";
 import { FlightsModule } from "./flights/flights.module";
+import { McpModule } from "./mcp/mcp.module";
+import { AssistantModule } from "./assistant/assistant.module";
 import { HealthController } from "./health/health.controller";
 import { SeedService } from "./seed/seed.service";
 
@@ -16,7 +18,17 @@ import { SeedService } from "./seed/seed.service";
  * (wait-for-DB → schema → founding trip → admin → seed → background jobs).
  */
 @Module({
-  imports: [DbModule, AuditModule, AuthModule, TripsModule, CostsModule, RatesModule, FlightsModule],
+  imports: [
+    DbModule,
+    AuditModule,
+    AuthModule,
+    TripsModule,
+    CostsModule,
+    RatesModule,
+    FlightsModule,
+    McpModule,
+    AssistantModule,
+  ],
   controllers: [HealthController],
   providers: [SeedService],
 })

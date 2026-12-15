@@ -8,6 +8,7 @@ import { useTrip } from "@/lib/trip";
 import { useAuth } from "@/lib/auth";
 import { TimelineAccordion } from "@/components/TimelineAccordion";
 import EditLink from "@/components/EditLink";
+import { ChatAssistant } from "@/components/ChatAssistant";
 import Reveal from "@/components/Reveal";
 import { fmtDate, money, tripDateLabel } from "@/lib/types";
 import type { Accommodation, Activity, Flight, Transport } from "@/lib/types";
@@ -73,7 +74,7 @@ const filterChipCls = (active: boolean) =>
   }`;
 
 export default function ItineraryPage() {
-  const { accommodations, flights, transports, activities, loading, error } = useTripData();
+  const { accommodations, flights, transports, activities, loading, error, refresh } = useTripData();
   const { trip, slug, loading: tripsLoading } = useTrip();
   const { user, canEdit } = useAuth();
   const editable = canEdit(slug);
@@ -448,6 +449,9 @@ export default function ItineraryPage() {
           </p>
         )}
       </div>
+
+      {/* Floating booking assistant (editors only — checks permissions itself). */}
+      <ChatAssistant onChanged={refresh} />
     </div>
   );
 }
