@@ -49,6 +49,10 @@ function coerceText(v: unknown): string {
   return "";
 }
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
+/** Google Maps in any of its share forms (long, short, embed). */
+const MAPS_RE = /https?:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps|maps\.google\.|maps\.app\.goo\.gl|goo\.gl\/maps|maps\.app\.[a-z.]+)/i;
+const FETCH_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36";
 const MAX_LINKS = 3;
 const MAX_IMAGES = 4;
 const MAX_PDFS = 2;
@@ -71,7 +75,8 @@ Rules:
 - The conversation history comes as earlier messages — use it to resolve follow-ups ("make it two nights", "change the hotel to X", "also add the transfer") and never ask again for information already given.
 - Dates are YYYY-MM-DD; times are HH:MM 24h.
 - Every field value must be a plain string or number — never an object or array.
-- image_url: only set it when the source page/text contains a real image URL. Never invent one and never put a data URL in it.
+- image_url: only set it when the source page/text/link digest contains a real image URL. Never invent one and never put a data URL in it.
+- Google Maps links: their digest carries the place name, coordinates and sometimes a Wikipedia photo URL. Use name → name/title, coordinates → lat/lng, the digest photo → image_url, and keep the Maps link as booking_url/source_url. If the digest says the place is not identifiable, ask the user.
 - Uploaded photos: when the user attaches a screenshot/photo and asks for it to become the picture of an item — a new booking OR an existing one (e.g. "add this photo to The Chalet #6") — propose a "create" (for a new item) or an "update" with that item's id and an empty fields object (a "label" naming the item is enough). The app uploads the photo and attaches it to the item automatically when the user confirms; never refuse this request.
 - Attached PDFs are booking confirmations (flights, hotels, rentals, events): read every page and extract ALL bookings they contain, including booking references, PNRs, seat numbers (put them in notes) and prices.
 - Prices: put the price as shown in cost_original with its ISO code in cost_currency (e.g. EUR, GBP, RON). Never invent exchange rates; do not set cost_ron yourself.
@@ -149,9 +154,13 @@ export class AssistantService {
         `Existing items (use these ids for update/delete):\n${existing}`;
     }
 
-    // Fetch link content server-side — the model cannot browse.
+    // Fetch link content server-side — the model cannot browse. Google Maps
+    // links get their own handler: the SPA page is useless, but the URL
+    // carries the place name + coordinates and Wikipedia can supply a photo.
     const links = [...new Set(message.match(URL_RE) ?? [])].slice(0, MAX_LINKS);
-    const digests = await Promise.all(links.map((u) => this.fetchLinkDigest(u)));
+    const digests = await Promise.all(
+      links.map((u) => (MAPS_RE.test(u) ? this.mapsDigest(u) : this.fetchLinkDigest(u)))
+    );
 
     const content: any[] = [];
     for (const img of images) {
@@ -265,6 +274,107 @@ export class AssistantService {
     } catch {
       return `[link ${url}] could not be fetched — use the URL as booking_url if relevant.`;
     }
+  }
+
+  /**
+   * Google Maps links. The Maps SPA returns no usable HTML, so instead:
+   * 1. resolve short links (maps.app.goo.gl …) to the canonical URL,
+   * 2. pull the place name + coordinates out of the URL itself,
+   * 3. best-effort fetch a real photo + short description from Wikipedia
+   *    (free, keyless) using the place name.
+   */
+  private async mapsDigest(url: string): Promise<string> {
+    // Resolve shortlinks to the canonical /maps/place/... URL.
+    let finalUrl = url;
+    try {
+      const res = await fetch(url, {
+        redirect: "follow",
+        signal: AbortSignal.timeout(8000),
+        headers: { "User-Agent": FETCH_UA, "Accept-Language": "en,ro;q=0.8" },
+      });
+      if (res.url) finalUrl = res.url;
+    } catch {
+      /* keep the original URL */
+    }
+
+    // Place name + coordinates straight from the URL.
+    let name = "";
+    let lat = "";
+    let lng = "";
+    const place = /\/maps\/place\/([^/@?]+)/.exec(finalUrl);
+    if (place) {
+      try {
+        name = decodeURIComponent(place[1]).replace(/\+/g, " ").trim();
+      } catch {
+        name = place[1];
+      }
+    }
+    const at = /@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)/.exec(finalUrl);
+    const ll = /[?&](?:ll|q|cbt)=(-?\d{1,2}(?:\.\d+)?)(?:%2C|,)(-?\d{1,3}(?:\.\d+)?)/i.exec(finalUrl);
+    if (at) {
+      lat = at[1];
+      lng = at[2];
+    } else if (ll) {
+      lat = ll[1];
+      lng = ll[2];
+    }
+    const q = /[?&]q=([^&]+)/.exec(finalUrl);
+    if (q && !lat) {
+      let qv = q[1];
+      try {
+        qv = decodeURIComponent(qv.replace(/\+/g, " "));
+      } catch {
+        /* keep raw */
+      }
+      const qc = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(qv);
+      if (qc) {
+        lat = qc[1];
+        lng = qc[2];
+      } else if (!name) {
+        name = qv.trim();
+      }
+    }
+
+    // Best-effort photo + description from Wikipedia (keyless REST API).
+    let photo = "";
+    let wikiDesc = "";
+    if (name) {
+      try {
+        const r = await fetch(
+          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name)}`,
+          { signal: AbortSignal.timeout(6000), headers: { "User-Agent": FETCH_UA } }
+        );
+        if (r.ok) {
+          const j: any = await r.json();
+          const candidates = [j?.originalimage?.source, j?.thumbnail?.source]
+            .map((s) => String(s || ""))
+            // Logos/maps rendered as SVG are useless as booking photos.
+            .filter((s) => s && !/\.svg(\.|$|\/)/i.test(s.split("?")[0]))
+            // Wikimedia thumbs accept any width — cap originals at 1280px so
+            // a 20MB hero photo doesn't end up as the item image.
+            .map((s) => s.replace(/\/\d{3,4}px-/, "/1280px-"));
+          photo = candidates[0] || "";
+          wikiDesc = String(j?.extract || "").replace(/\s+/g, " ").slice(0, 400);
+        }
+      } catch {
+        /* photo is optional */
+      }
+    }
+
+    const lines = [`[link ${url}] Google Maps place`];
+    lines.push(`name: ${name || "(not identifiable from the link)"}`);
+    lines.push(`coordinates: ${lat && lng ? `lat ${lat}, lng ${lng}` : "(not in the link)"}`);
+    if (photo) lines.push(`photo (real image URL, safe to use as image_url): ${photo}`);
+    if (wikiDesc) lines.push(`about: ${wikiDesc}`);
+    lines.push(
+      "Use the name for name/title, the coordinates for lat/lng, and keep the Maps link as booking_url/source_url. " +
+        (photo
+          ? "If the place matches the booking, set image_url to the photo URL above."
+          : "No photo was found — do not invent an image_url; ask the user for a picture if one matters.")
+    );
+    if (!name && !lat)
+      lines.push("The place could not be identified from this link — ask the user what it refers to.");
+    return lines.join("\n");
   }
 
   /** data:image/... URL → Anthropic image block (null when unsupported). */
