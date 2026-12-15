@@ -104,6 +104,7 @@ export class DbService implements OnModuleDestroy {
     await q(`
       ALTER TABLE accommodations ADD COLUMN IF NOT EXISTS image_url TEXT;
       ALTER TABLE accommodations ADD COLUMN IF NOT EXISTS details TEXT;
+      ALTER TABLE flights ADD COLUMN IF NOT EXISTS image_url TEXT;
       ALTER TABLE activities ADD COLUMN IF NOT EXISTS image_url TEXT;
       ALTER TABLE activities ADD COLUMN IF NOT EXISTS details TEXT;
       -- Where the activity photo/description came from (Wikipedia/Commons),

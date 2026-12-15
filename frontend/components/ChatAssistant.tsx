@@ -34,6 +34,8 @@ interface Msg {
   proposals?: Proposal[];
   /** Per-proposal apply state, keyed by index. */
   applied?: ("idle" | "busy" | "done" | "error")[];
+  /** System divider (e.g. "context cleared") — shown, never sent as history. */
+  note?: boolean;
 }
 
 const ENTITY_META: Record<
@@ -47,7 +49,7 @@ const ENTITY_META: Record<
 };
 
 /** Entities whose table has an image_url column. */
-const IMAGE_ENTITIES = new Set<Proposal["entity"]>(["accommodations", "activities", "transports"]);
+const IMAGE_ENTITIES = new Set<Proposal["entity"]>(["accommodations", "flights", "activities", "transports"]);
 
 /** Pretty labels for the fields shown on proposal cards. */
 const FIELD_LABELS: Record<string, string> = {
@@ -175,8 +177,24 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
   const [pdfs, setPdfs] = useState<{ name: string; dataUrl: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * Index into `messages` where the sent conversation history starts. After a
+   * proposal is applied (the trip changed) it jumps to the end, so the model
+   * gets a clean context instead of a transcript of stale suggestions.
+   */
+  const [historyStart, setHistoryStart] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+
+  // Grow the textarea with its content (1 → ~7 lines) so the whole message
+  // stays visible; beyond that it scrolls inside the box.
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight, 168)}px`;
+  }, [input, open]);
 
   const editable = canEdit(slug);
 
@@ -222,9 +240,16 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     ]);
     setBusy(true);
     try {
+      // Send the conversation since the last context reset (text only) so
+      // follow-ups keep context; system dividers and pre-apply turns don't.
+      const history = messages
+        .slice(historyStart)
+        .filter((m) => m.text.trim() && !m.note)
+        .slice(-16)
+        .map((m) => ({ role: m.role, text: m.text }));
       const res = await api.create<{ reply: string; items: Proposal[] }>(
         "/assistant/chat",
-        { tripSlug: slug, message, images: attached, pdfs: attachedPdfs }
+        { tripSlug: slug, message, images: attached, pdfs: attachedPdfs, history }
       );
       setMessages((m) => [
         ...m,
@@ -242,7 +267,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     } finally {
       setBusy(false);
     }
-  }, [input, images, pdfs, busy, slug]);
+  }, [input, images, pdfs, busy, slug, messages, historyStart]);
 
   const applyProposal = useCallback(
     async (msgIdx: number, pIdx: number) => {
@@ -260,9 +285,10 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         const path = `/trips/${slug}/${p.entity}`;
         const payload = toApiPayload(p, trip?.currency || "RON", rates?.rates);
         // Attach the user's screenshot to the booking when it accepts photos
-        // and the model didn't find a proper image URL of its own.
+        // (create or update) and the model didn't find a proper image URL
+        // of its own.
         if (
-          p.action === "create" &&
+          p.action !== "delete" &&
           IMAGE_ENTITIES.has(p.entity) &&
           !payload.image_url &&
           msg?.images?.length
@@ -278,13 +304,28 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         } else {
           await api.create(path, payload);
         }
-        setMessages((m) =>
-          m.map((mm, i) =>
+        // The trip just changed: cut the conversation context here so the
+        // next message starts fresh (existing items are re-read from the DB
+        // on every request anyway) and leave a visible divider.
+        setHistoryStart((s) => Math.max(s, messages.length));
+        setMessages((m) => {
+          const marked = m.map((mm, i) =>
             i === msgIdx && mm.applied
               ? { ...mm, applied: mm.applied.map((s, j) => (j === pIdx ? "done" : s)) }
               : mm
-          )
-        );
+          );
+          const last = marked[marked.length - 1];
+          return last?.note
+            ? marked
+            : [
+                ...marked,
+                {
+                  role: "assistant" as const,
+                  text: "Trip updated — conversation context cleared.",
+                  note: true,
+                },
+              ];
+        });
         onChanged?.();
       } catch {
         setMessages((m) =>
@@ -383,7 +424,13 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
             )}
             {messages.map((m, mi) => (
               <div key={mi} className={m.role === "user" ? "text-right" : ""}>
-                {m.role === "user" ? (
+                {m.note ? (
+                  <div className="flex items-center gap-3 py-1 text-[11px] text-muted">
+                    <span className="h-px flex-1 bg-foreground/10" />
+                    <span className="shrink-0">{m.text}</span>
+                    <span className="h-px flex-1 bg-foreground/10" />
+                  </div>
+                ) : m.role === "user" ? (
                   <div className="inline-block max-w-[88%] rounded-2xl rounded-br-sm bg-foreground/8 px-4 py-2.5 text-left text-sm">
                     {m.images?.map((src, i) => (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -586,6 +633,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
               📷
             </button>
             <textarea
+              ref={taRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -610,8 +658,12 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                 if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
               }}
               rows={1}
-              placeholder="Paste a link, drop a screenshot or PDF, or type…"
-              className="max-h-28 flex-1 resize-none bg-transparent text-sm outline-none placeholder:text-muted"
+              placeholder="Paste a link, drop a screenshot or PDF, or type… (Shift+Enter = new line)"
+              aria-label="Message the assistant"
+              // py-2 + leading-5 makes one line of text exactly as tall as
+              // the 36px send/attach buttons, so the placeholder sits centered
+              // in the row; the box grows upward for multiline input.
+              className="max-h-[168px] flex-1 resize-none overflow-y-auto bg-transparent py-2 text-sm leading-5 outline-none placeholder:text-muted"
             />
             <button
               type="button"

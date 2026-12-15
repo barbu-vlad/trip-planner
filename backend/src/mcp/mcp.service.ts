@@ -169,7 +169,7 @@ export class McpService {
         description:
           "Create a booking/item on a trip. Only pass the fields you know. " +
           "accommodations: name*, location, address, lat, lng, check_in, check_out, nights, cost_ron, cost_currency, cost_original, booking_url, notes, sort_order, image_url, details. " +
-          "flights: code, airline, booking_ref, route, flight_date, dep_time, arr_time, cost_ron, cost_currency, cost_original, notes, sort_order. " +
+          "flights: code, airline, booking_ref, route, flight_date, dep_time, arr_time, cost_ron, cost_currency, cost_original, notes, sort_order, image_url. " +
           "activities: title*, description, activity_date, lat, lng, cost_ron, cost_currency, cost_original, category (activity|sight|nature|transport|food|other — extras/fees/tickets go here, usually \"other\"), notes, image_url, details, source_url. " +
           "transports: title*, description, transport_date, lat, lng, cost_ron, cost_currency, cost_original, category (car|taxi|ferry|train|bus|other), notes, image_url, details, source_url, sort_order. " +
           "Car rentals/taxis/ferries/trains are transports; everything unclassifiable is an activity. " +

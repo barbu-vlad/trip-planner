@@ -58,7 +58,7 @@ const SYSTEM_PROMPT = `You are the booking assistant inside a trip-planner app. 
 
 The app tracks four kinds of booking. Propose items for exactly these entities and fields (only include fields you are confident about; omit the rest):
 - accommodations (hotels, apartments, chalets): name, location, address, lat, lng, check_in, check_out, nights, cost_ron, cost_currency, cost_original, booking_url, notes, sort_order, image_url, details
-- flights: code (e.g. "FR838"), airline, booking_ref, route ("OTP-LHR"), flight_date, dep_time ("14:35"), arr_time, dep_sched, arr_sched, cost_ron, cost_currency, cost_original, notes, sort_order
+- flights: code (e.g. "FR838"), airline, booking_ref, route ("OTP-LHR"), flight_date, dep_time ("14:35"), arr_time, dep_sched, arr_sched, cost_ron, cost_currency, cost_original, notes, sort_order, image_url
 - activities — also where EXTRAS live (tours, tickets, entry fees, baggage fees, insurance, restaurants): title, description, activity_date, lat, lng, cost_ron, cost_currency, cost_original, category (one of: activity, sight, nature, transport, food, other), notes, image_url, details, source_url
 - transports (car rental, taxi, ferry, train, bus transfers): title, description, transport_date, lat, lng, cost_ron, cost_currency, cost_original, category (one of: car, taxi, ferry, train, bus, other), notes, image_url, details, source_url, sort_order
 
@@ -68,9 +68,11 @@ Routing rules:
 - dep_sched/arr_sched are only for manually corrected flight times; leave them empty for normal bookings.
 
 Rules:
+- The conversation history comes as earlier messages — use it to resolve follow-ups ("make it two nights", "change the hotel to X", "also add the transfer") and never ask again for information already given.
 - Dates are YYYY-MM-DD; times are HH:MM 24h.
 - Every field value must be a plain string or number — never an object or array.
-- image_url: only set it when the source page/text contains a real image URL. Never invent one, and never set it from an uploaded screenshot or PDF (the app attaches images automatically).
+- image_url: only set it when the source page/text contains a real image URL. Never invent one and never put a data URL in it.
+- Uploaded photos: when the user attaches a screenshot/photo and asks for it to become the picture of an item — a new booking OR an existing one (e.g. "add this photo to The Chalet #6") — propose a "create" (for a new item) or an "update" with that item's id and an empty fields object (a "label" naming the item is enough). The app uploads the photo and attaches it to the item automatically when the user confirms; never refuse this request.
 - Attached PDFs are booking confirmations (flights, hotels, rentals, events): read every page and extract ALL bookings they contain, including booking references, PNRs, seat numbers (put them in notes) and prices.
 - Prices: put the price as shown in cost_original with its ISO code in cost_currency (e.g. EUR, GBP, RON). Never invent exchange rates; do not set cost_ron yourself.
 - "action" is "create" for new items, "update" with the numeric "id" for changes to an existing item (ids come from the trip data below), "delete" with an existing "id" only when the user clearly asks to remove something.
@@ -96,7 +98,14 @@ export class AssistantService {
    * frontend confirms each proposal and applies it via the normal CRUD API.
    */
   async chat(
-    body: { tripSlug?: string; message?: string; images?: string[]; pdfs?: string[] },
+    body: {
+      tripSlug?: string;
+      message?: string;
+      images?: string[];
+      pdfs?: string[];
+      /** Previous turns of this conversation (text only), oldest first. */
+      history?: unknown;
+    },
     payload: TokenPayload
   ): Promise<ChatResult> {
     const message = String(body?.message ?? "").trim();
@@ -163,8 +172,35 @@ export class AssistantService {
     if (tripContext) textParts.push(tripContext);
     content.push({ type: "text", text: textParts.join("\n\n---\n\n") });
 
-    const model = await this.callAnthropic(content);
+    // Previous turns (text only) so follow-ups keep their context — the model
+    // sees what was asked/said before instead of starting from scratch.
+    const messages = this.buildHistory(body?.history);
+    messages.push({ role: "user", content });
+
+    const model = await this.callAnthropic(messages);
     return this.parseModelJson(model, trip);
+  }
+
+  /**
+   * Sanitize the client-sent conversation history into Anthropic messages:
+   * roles must be user/assistant, the first message must be a user turn and
+   * consecutive same-role turns are merged. Capped so the prompt stays small.
+   */
+  private buildHistory(history: unknown): { role: string; content: any[] }[] {
+    const messages: { role: string; content: any[] }[] = [];
+    if (!Array.isArray(history)) return messages;
+    for (const h of history.slice(-16)) {
+      if (!h || typeof h !== "object") continue;
+      const role = (h as any).role === "assistant" ? "assistant" : (h as any).role === "user" ? "user" : null;
+      const text = coerceText((h as any).text).slice(0, 2000);
+      if (!role || !text) continue;
+      const last = messages[messages.length - 1];
+      if (last && last.role === role) last.content.push({ type: "text", text });
+      else messages.push({ role, content: [{ type: "text", text }] });
+    }
+    // The API requires a user turn first — drop any leading assistant turns.
+    while (messages.length && messages[0].role !== "user") messages.shift();
+    return messages;
   }
 
   /** Compact digest of an existing item list for the system context. */
@@ -256,8 +292,8 @@ export class AssistantService {
     };
   }
 
-  /** One Messages API call; returns the assistant text. */
-  private async callAnthropic(content: any[]): Promise<string> {
+  /** One Messages API call over the full conversation; returns the assistant text. */
+  private async callAnthropic(messages: any[]): Promise<string> {
     const res = await fetch(ANTHROPIC_URL, {
       method: "POST",
       signal: AbortSignal.timeout(60_000),
@@ -271,7 +307,7 @@ export class AssistantService {
         // 4096 is the minimum the API requires when PDF document blocks are present.
         max_tokens: 4096,
         system: SYSTEM_PROMPT,
-        messages: [{ role: "user", content }],
+        messages,
       }),
     });
     if (!res.ok) {

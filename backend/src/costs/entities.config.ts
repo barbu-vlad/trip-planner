@@ -31,7 +31,7 @@ export const ENTITIES: Record<string, EntityConfig> = {
     fields: [
       "code", "airline", "booking_ref", "route", "flight_date", "dep_time", "arr_time",
       "dep_sched", "arr_sched", "sched_manual", "cost_ron", "cost_currency",
-      "cost_original", "notes", "sort_order",
+      "cost_original", "notes", "sort_order", "image_url",
     ],
     orderBy: "sort_order, id",
     label: (r) => [r.airline, r.code].filter(Boolean).join(" ") || r.booking_ref,

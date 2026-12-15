@@ -445,6 +445,7 @@ export default function CostsPage() {
           <Reveal key={f.id} delay={i * 40} className="mb-3 break-inside-avoid">
             <ItemCard
               title={`${f.code} · ${f.airline}`}
+              image={f.image_url}
               subtitle={`Ref ${f.booking_ref}`}
               meta={f.route}
               badge={fmtDate(f.flight_date)}
@@ -1511,6 +1512,23 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                         </>
                       )}
                     </div>
+                  </EditorSection>
+                )}
+                {/* Flights have no location, but they do take a photo. */}
+                {kind === "flights" && (
+                  <EditorSection
+                    title={
+                      <>
+                        <Icon name="pin" className="mr-1" /> Photo
+                      </>
+                    }
+                  >
+                    <PhotoField
+                      value={form.image_url ?? null}
+                      onChange={setValue("image_url")}
+                      label="Photo"
+                      hint="Paste an image link, or upload / drop a picture from your device."
+                    />
                   </EditorSection>
                 )}
               </div>

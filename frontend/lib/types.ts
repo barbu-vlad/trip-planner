@@ -40,6 +40,8 @@ export interface Flight {
   cost_ron: number | string | null;
   notes: string | null;
   sort_order: number | null;
+  /** Hero photo (uploaded via the assistant or the editor). */
+  image_url?: string | null;
   // Flight-status fields (filled by the backend AirLabs poller when a key is set).
   status?: string | null;
   dep_sched?: string | null;
