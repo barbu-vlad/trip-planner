@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  HttpException,
   NotFoundException,
   Patch,
   Post,
@@ -23,32 +24,79 @@ import {
   cleanName,
   cleanUsername,
 } from "./auth.service";
+import { LoginThrottleService, fmtWait } from "./login-throttle.service";
 import { DbService } from "../db/db.service";
 import { AuditService } from "../audit/audit.service";
+
+/** Client IP behind the reverse proxy (same pattern as the uploads route). */
+function clientIp(req: Request): string {
+  const hdr = (v: string | string[] | undefined) =>
+    (Array.isArray(v) ? v[0] : v) || "";
+  return (
+    hdr(req.headers["x-forwarded-for"]).split(",")[0].trim() ||
+    hdr(req.headers["x-real-ip"]).trim() ||
+    req.ip ||
+    "unknown"
+  );
+}
 
 @Controller("auth")
 export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly db: DbService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly throttle: LoginThrottleService
   ) {}
 
-  /** Admin login (username + password). */
+  /** Admin login (username + password), with brute-force lockouts. */
   @Post("login")
   async login(@Body() body: any, @Req() req: Request) {
     const { username, password } = body || {};
     if (typeof username !== "string" || typeof password !== "string") {
       throw new BadRequestException("Username and password required");
     }
+    const ip = clientIp(req);
+    // Two lockout keys: per IP (thwarts username spraying) and per
+    // IP+username (thwarts targeted guessing of one account).
+    const ipKey = `ip:${ip}`;
+    const userKey = `user:${ip}:${username.toLowerCase()}`;
+    const waitSec = Math.max(this.throttle.lockedFor(ipKey), this.throttle.lockedFor(userKey));
+    if (waitSec > 0) {
+      throw new HttpException(
+        `Too many failed sign-in attempts — try again in ${fmtWait(waitSec)}.`,
+        429
+      );
+    }
+
     const { rows } = await this.db.query(
       "SELECT * FROM users WHERE username = $1 AND role = 'admin' AND status = 'active'",
       [username]
     );
     const user = rows[0];
     if (!user || !this.auth.verifyPassword(password, user.password_hash)) {
+      const lockMin = Math.max(
+        this.throttle.recordFailure(ipKey),
+        this.throttle.recordFailure(userKey)
+      );
+      await this.audit.log(null, {
+        action: "login_failed",
+        entity: "auth",
+        summary:
+          `Failed admin sign-in for "@${username.slice(0, 40)}" from ${ip}` +
+          (lockMin ? ` — locked out for ${lockMin} min` : ""),
+      });
+      if (lockMin) {
+        throw new HttpException(
+          `Too many failed sign-in attempts — try again in ${fmtWait(lockMin * 60)}.`,
+          429
+        );
+      }
       throw new UnauthorizedException("Invalid username or password");
     }
+    // Success clears both records.
+    this.throttle.clear(ipKey);
+    this.throttle.clear(userKey);
     req.user = { uid: user.id, username: user.username, sub: user.username, role: "admin" } as AuthUser;
     await this.audit.log(req.user, { action: "login", entity: "auth", summary: "Admin signed in" });
     return { token: this.auth.sessionToken(user), user: await this.auth.publicUser(user) };

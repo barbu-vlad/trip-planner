@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/auth";
 import { currencySymbol, fmtDate, money } from "@/lib/types";
 import type { Accommodation, Activity, Flight, Transport, ItemAssignment, ItemPayer, AssignedUser } from "@/lib/types";
 import { useRates, convert } from "@/lib/rates";
+import { ChatAssistant } from "@/components/ChatAssistant";
 import dynamic from "next/dynamic";
 
 const MapPicker = dynamic(() => import("@/components/MapPicker"), {
@@ -532,6 +533,9 @@ export default function CostsPage() {
         onDelete={deleteFromModal}
       />
 
+      {/* Booking assistant — available on the costs page too. */}
+      <ChatAssistant onChanged={refresh} />
+
       {/* Delete confirmation — every delete (list swipe or editor button)
           lands here first. */}
       <Modal state={deleteState}>
@@ -881,6 +885,17 @@ const TRANSPORT_ICONS: Record<string, IconName> = {
 type PaxDraft = { userId: string; cost: string };
 
 /** Heading of the first (item details) section, per cost kind. */
+/** Friendly singular names for modal titles ("Add stay", "Edit activity"…). */
+const KIND_NAMES: Record<Kind, string> = {
+  accommodations: "stay",
+  flights: "flight",
+  activities: "activity",
+  transports: "transport",
+};
+
+/** Capitalize a category key for display (values stored lowercase). */
+const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
 const SECTION_TITLES: Record<Kind, ReactNode> = {
   accommodations: (
     <>
@@ -1096,7 +1111,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
           <Modal.Dialog className="max-sm:h-full max-sm:min-h-full max-sm:rounded-none max-sm:shadow-none sm:max-w-4xl">
             <Modal.Header>
               <Modal.Heading>
-                {item ? "Edit" : "Add"} {kind.slice(0, -1)}
+                {item ? "Edit" : "Add"} {KIND_NAMES[kind]}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body>
@@ -1106,29 +1121,29 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {kind === "accommodations" && (
                       <>
-                        {field("name", "Name")}
+                        {field("name", "Property name")}
                         {field("location", "Location")}
                         {field("address", "Address")}
                         <TextField value={form.booking_url ?? ""} onChange={setValue("booking_url")}>
-                          <Label>Booking site URL</Label>
+                          <Label>Booking link</Label>
                           <Input type="url" />
                         </TextField>
                         {field("check_in", "Check-in", "date")}
                         {field("check_out", "Check-out", "date")}
                         {field("nights", "Nights", "number")}
-                        {field("sort_order", "Order", "number")}
+                        {field("sort_order", "Sort order", "number")}
                       </>
                     )}
                     {kind === "flights" && (
                       <>
-                        {field("code", "Flight code")}
+                        {field("code", "Flight number")}
                         {field("airline", "Airline")}
-                        {field("booking_ref", "Booking ref")}
-                        {field("route", "Route")}
+                        {field("booking_ref", "Booking reference")}
+                        {field("route", "Route (e.g. OTP → LHR)")}
                         {field("flight_date", "Date", "date")}
-                        {field("dep_sched", "Departure (local)", "datetime-local")}
-                        {field("arr_sched", "Arrival (local)", "datetime-local")}
-                        {field("sort_order", "Order", "number")}
+                        {field("dep_sched", "Departs", "datetime-local")}
+                        {field("arr_sched", "Arrives", "datetime-local")}
+                        {field("sort_order", "Sort order", "number")}
                         <label className="flex items-center gap-2 text-sm text-muted sm:col-span-2">
                           <input
                             type="checkbox"
@@ -1137,7 +1152,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                               setValue("sched_manual")(e.target.checked ? "true" : "false")
                             }
                           />
-                          Manual times — the status poller won&apos;t overwrite departure/arrival
+                          I set these times myself — don&apos;t auto-update from the airline
                         </label>
                       </>
                     )}
@@ -1166,14 +1181,14 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             <ListBox>
                               {TRANSPORT_CATEGORIES.map((c) => (
                                 <ListBoxItem key={c} id={c} textValue={c}>
-                                  <Icon name={TRANSPORT_ICONS[c] || "compass"} className="mr-1" /> {c}
+                                  <Icon name={TRANSPORT_ICONS[c] || "compass"} className="mr-1" /> {cap(c)}
                                 </ListBoxItem>
                               ))}
                             </ListBox>
                           </Select.Popover>
                         </Select>
                         {field("transport_date", "Date", "date")}
-                        {field("sort_order", "Order", "number")}
+                        {field("sort_order", "Sort order", "number")}
                       </>
                     )}
                     {kind === "activities" && (
@@ -1201,7 +1216,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             <ListBox>
                               {CATEGORIES.map((c) => (
                                 <ListBoxItem key={c} id={c} textValue={c}>
-                                  {c}
+                                  {cap(c)}
                                 </ListBoxItem>
                               ))}
                             </ListBox>
@@ -1235,10 +1250,10 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                       </span>
                     )}
                   </div>
-                  {field("cost_ron", "Cost", "number", currencySymbol(currency))}
+                  {field("cost_ron", "Total price", "number", currencySymbol(currency))}
                     <div className="flex flex-col gap-2 sm:col-span-2">
                       <div className="flex items-center justify-between gap-2">
-                        <Label>Assign to users (default: all participants)</Label>
+                        <Label>Split between (default: everyone)</Label>
                         <Button
                           size="sm"
                           variant="ghost"
@@ -1272,7 +1287,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                                 )
                               }
                             >
-                              <option value="">Choose user…</option>
+                              <option value="">Select person…</option>
                               {memberUsers
                                 .filter((u) => !taken.has(String(u.id)))
                                 .map((u) => (
@@ -1285,7 +1300,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                               <InputGroup.Input
                                 type="number"
                                 inputMode="decimal"
-                                placeholder="Their cost"
+                                placeholder="Amount"
                                 value={row.cost}
                                 onChange={(e) =>
                                   setPax((prev) =>
@@ -1312,7 +1327,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                     </div>
                 <div className="flex flex-col gap-2 sm:col-span-2">
                   <div className="flex items-center justify-between gap-2">
-                    <Label>Paid by (who fronted the money)</Label>
+                    <Label>Paid by</Label>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -1344,7 +1359,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             )
                           }
                         >
-                          <option value="">Choose user…</option>
+                          <option value="">Select person…</option>
                           {memberUsers
                             .filter((u) => !taken.has(String(u.id)))
                             .map((u) => (
@@ -1357,7 +1372,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                           <InputGroup.Input
                             type="number"
                             inputMode="decimal"
-                            placeholder="Paid"
+                            placeholder="Amount paid"
                             value={row.cost}
                             onChange={(e) =>
                               setPaid((prev) =>
@@ -1389,7 +1404,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                   <EditorSection
                     title={
                       <>
-                        <Icon name="pin" className="mr-1" /> Location, photo &amp; notes
+                        <Icon name="pin" className="mr-1" /> Location &amp; photo
                       </>
                     }
                   >
@@ -1401,7 +1416,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                               key={`acc-${item?.id ?? "new"}`}
                               value={pickerValue}
                               onChange={setPicker}
-                              label="Location — click the map or search to drop a pin"
+                              label="Location — click the map or search"
                             />
                           </div>
                           <div className="sm:col-span-2">
@@ -1413,7 +1428,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             />
                           </div>
                           <div className="flex flex-col gap-1 sm:col-span-2">
-                            <Label>Details (shown in the timeline accordion)</Label>
+                            <Label>Details</Label>
                             <TextArea
                               value={form.details ?? ""}
                               onChange={setValue("details")}
@@ -1429,7 +1444,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                               key={`tr-${item?.id ?? "new"}`}
                               value={pickerValue}
                               onChange={setPicker}
-                              label="Pickup / start point — click the map or search"
+                              label="Pickup point — click the map or search"
                             />
                           </div>
                           <div className="sm:col-span-2">
@@ -1449,7 +1464,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             />
                           </div>
                           <div className="flex flex-col gap-1 sm:col-span-2">
-                            <Label>Extended description (timeline accordion)</Label>
+                            <Label>Details</Label>
                             <TextArea
                               value={form.details ?? ""}
                               onChange={setValue("details")}
@@ -1465,7 +1480,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                               key={`act-${item?.id ?? "new"}`}
                               value={pickerValue}
                               onChange={setPicker}
-                              label="Location — click the map or search to drop a pin"
+                              label="Location — click the map or search"
                             />
                           </div>
                           <div className="flex flex-col gap-1 sm:col-span-2">
@@ -1477,7 +1492,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             />
                           </div>
                           <div className="flex flex-col gap-1 sm:col-span-2">
-                            <Label>Extended description (timeline accordion)</Label>
+                            <Label>Details</Label>
                             <TextArea
                               value={form.details ?? ""}
                               onChange={setValue("details")}
@@ -1492,7 +1507,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                               hint="Paste an image link, or upload / drop a picture from your device."
                             />
                           </div>
-                          {field("source_url", "Source URL (photo/description)")}
+                          {field("source_url", "Source link")}
                         </>
                       )}
                     </div>

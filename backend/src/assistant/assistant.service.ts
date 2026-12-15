@@ -29,21 +29,49 @@ export interface ChatResult {
 }
 
 const ENTITY_NAMES = Object.keys(ENTITIES) as Proposal["entity"][];
+
+/**
+ * Models sometimes answer with a nested object instead of a plain string
+ * (e.g. description: {text: "..."} or {en: "..."}). Flatten anything readable
+ * into a string instead of storing "[object Object]".
+ */
+function coerceText(v: unknown): string {
+  if (typeof v === "string") return v.trim();
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)) return v.map(coerceText).filter(Boolean).join(" · ");
+  if (v && typeof v === "object") {
+    const strings = Object.values(v as Record<string, unknown>)
+      .map(coerceText)
+      .filter(Boolean);
+    if (strings.length) return strings.join(" · ");
+    return "";
+  }
+  return "";
+}
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
 const MAX_LINKS = 3;
 const MAX_IMAGES = 4;
+const MAX_PDFS = 2;
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
-const SYSTEM_PROMPT = `You are the booking assistant inside a trip-planner app. The user pastes links (Booking.com, airlines, activity sites), screenshots or plain text, and you extract structured bookings.
+const SYSTEM_PROMPT = `You are the booking assistant inside a trip-planner app. The user pastes links (Booking.com, airlines, activity sites), screenshots, PDF booking confirmations or plain text, and you extract structured bookings.
 
-You may propose items for exactly these entities and fields (only include fields you are confident about; omit the rest):
-- accommodations: name, location, address, lat, lng, check_in, check_out, nights, cost_ron, cost_currency, cost_original, booking_url, notes, sort_order, image_url, details
-- flights: code, airline, booking_ref, route ("OTP-LHR"), flight_date, dep_time ("14:35"), arr_time, cost_ron, cost_currency, cost_original, notes, sort_order
-- activities: title, description, activity_date, lat, lng, cost_ron, cost_currency, cost_original, category (activity|nature|food|sightseeing|transport), notes, image_url, details, source_url
-- transports: title, description, transport_date, lat, lng, cost_ron, cost_currency, cost_original, category, notes, image_url, details, source_url, sort_order
+The app tracks four kinds of booking. Propose items for exactly these entities and fields (only include fields you are confident about; omit the rest):
+- accommodations (hotels, apartments, chalets): name, location, address, lat, lng, check_in, check_out, nights, cost_ron, cost_currency, cost_original, booking_url, notes, sort_order, image_url, details
+- flights: code (e.g. "FR838"), airline, booking_ref, route ("OTP-LHR"), flight_date, dep_time ("14:35"), arr_time, dep_sched, arr_sched, cost_ron, cost_currency, cost_original, notes, sort_order
+- activities — also where EXTRAS live (tours, tickets, entry fees, baggage fees, insurance, restaurants): title, description, activity_date, lat, lng, cost_ron, cost_currency, cost_original, category (one of: activity, sight, nature, transport, food, other), notes, image_url, details, source_url
+- transports (car rental, taxi, ferry, train, bus transfers): title, description, transport_date, lat, lng, cost_ron, cost_currency, cost_original, category (one of: car, taxi, ferry, train, bus, other), notes, image_url, details, source_url, sort_order
+
+Routing rules:
+- A rental car, airport transfer, ferry or train ride is a transport, not an activity.
+- Anything you cannot clearly classify (extras, fees, generic plans) is an activity with category "other".
+- dep_sched/arr_sched are only for manually corrected flight times; leave them empty for normal bookings.
 
 Rules:
 - Dates are YYYY-MM-DD; times are HH:MM 24h.
+- Every field value must be a plain string or number — never an object or array.
+- image_url: only set it when the source page/text contains a real image URL. Never invent one, and never set it from an uploaded screenshot or PDF (the app attaches images automatically).
+- Attached PDFs are booking confirmations (flights, hotels, rentals, events): read every page and extract ALL bookings they contain, including booking references, PNRs, seat numbers (put them in notes) and prices.
 - Prices: put the price as shown in cost_original with its ISO code in cost_currency (e.g. EUR, GBP, RON). Never invent exchange rates; do not set cost_ron yourself.
 - "action" is "create" for new items, "update" with the numeric "id" for changes to an existing item (ids come from the trip data below), "delete" with an existing "id" only when the user clearly asks to remove something.
 - Never propose destructive actions speculatively.
@@ -68,13 +96,14 @@ export class AssistantService {
    * frontend confirms each proposal and applies it via the normal CRUD API.
    */
   async chat(
-    body: { tripSlug?: string; message?: string; images?: string[] },
+    body: { tripSlug?: string; message?: string; images?: string[]; pdfs?: string[] },
     payload: TokenPayload
   ): Promise<ChatResult> {
     const message = String(body?.message ?? "").trim();
     const images = Array.isArray(body?.images) ? body.images.slice(0, MAX_IMAGES) : [];
-    if (!message && !images.length)
-      throw new BadRequestException("Send a message, a link or an image");
+    const pdfs = Array.isArray(body?.pdfs) ? body.pdfs.slice(0, MAX_PDFS) : [];
+    if (!message && !images.length && !pdfs.length)
+      throw new BadRequestException("Send a message, a link, an image or a PDF");
     if (message.length > 8000)
       throw new BadRequestException("Message too long (8000 characters max)");
 
@@ -120,7 +149,16 @@ export class AssistantService {
       const block = this.imageBlock(img);
       if (block) content.push(block);
     }
-    const textParts = [message || "(no text — look at the images)"];
+    for (const pdf of pdfs) {
+      const block = this.pdfBlock(pdf);
+      if (block) content.push(block);
+    }
+    const textParts = [
+      message ||
+        (images.length || pdfs.length
+          ? "(no text — extract the bookings from the attached files)"
+          : ""),
+    ];
     for (const d of digests.filter(Boolean)) textParts.push(d);
     if (tripContext) textParts.push(tripContext);
     content.push({ type: "text", text: textParts.join("\n\n---\n\n") });
@@ -205,6 +243,19 @@ export class AssistantService {
     };
   }
 
+  /** data:application/pdf;base64 URL → Anthropic document block. */
+  private pdfBlock(dataUrl: unknown): any | null {
+    if (typeof dataUrl !== "string") return null;
+    const m = /^data:application\/pdf;base64,(.+)$/s.exec(dataUrl);
+    if (!m) return null;
+    // ~8MB of PDF per document (base64 inflates ~4/3; API cap is 32MB).
+    if (m[1].length > 11_000_000) return null;
+    return {
+      type: "document",
+      source: { type: "base64", media_type: "application/pdf", data: m[1] },
+    };
+  }
+
   /** One Messages API call; returns the assistant text. */
   private async callAnthropic(content: any[]): Promise<string> {
     const res = await fetch(ANTHROPIC_URL, {
@@ -217,7 +268,8 @@ export class AssistantService {
       },
       body: JSON.stringify({
         model: this.config.anthropicModel,
-        max_tokens: 2000,
+        // 4096 is the minimum the API requires when PDF document blocks are present.
+        max_tokens: 4096,
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content }],
       }),
@@ -268,9 +320,13 @@ export class AssistantService {
         if (it.fields && typeof it.fields === "object") {
           for (const [k, v] of Object.entries(it.fields)) {
             if (!allowed.includes(k) || v === null || v === "") continue;
-            fields[k] = ["lat", "lng", "cost_ron", "cost_original", "nights", "sort_order"].includes(k)
-              ? Number(v)
-              : String(v).slice(0, 2000);
+            if (["lat", "lng", "cost_ron", "cost_original", "nights", "sort_order"].includes(k)) {
+              const n = Number(typeof v === "object" ? (v as any)?.value ?? (v as any)?.amount : v);
+              if (Number.isFinite(n)) fields[k] = n;
+              continue;
+            }
+            const text = coerceText(v);
+            if (text) fields[k] = text.slice(0, 2000);
           }
         }
         const id = Number.isInteger(it.id) && it.id > 0 ? it.id : undefined;

@@ -34,10 +34,11 @@ async function bootstrap() {
     });
   });
 
-  // 6mb JSON bodies (avatar/logo data URLs, assistant chat images).
+  // 20mb JSON bodies (avatar/logo data URLs, assistant chat images and PDF
+  // attachments sent as base64 data URLs).
   // Registered before Nest's internal parser, so it wins: express.json skips
   // bodies that are already parsed, and the limit here is the one that applies.
-  app.use(express.json({ limit: "6mb" }));
+  app.use(express.json({ limit: "20mb" }));
   app.setGlobalPrefix("api");
   // Every error leaves as { error: "<message>" } — the shape the frontend
   // has always parsed.

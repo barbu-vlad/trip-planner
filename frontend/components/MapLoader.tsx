@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { Skeleton } from "./Skeleton";
+import { ChatAssistant } from "./ChatAssistant";
 
 const TripMap = dynamic(() => import("./TripMap"), {
   ssr: false,
@@ -9,5 +10,11 @@ const TripMap = dynamic(() => import("./TripMap"), {
 });
 
 export default function MapLoader() {
-  return <TripMap />;
+  return (
+    <>
+      <TripMap />
+      {/* Booking assistant is available on the map page too. */}
+      <ChatAssistant />
+    </>
+  );
 }
