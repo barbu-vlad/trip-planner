@@ -51,6 +51,8 @@ function coerceText(v: unknown): string {
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
 /** Google Maps in any of its share forms (long, short, embed). */
 const MAPS_RE = /https?:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps|maps\.google\.|maps\.app\.goo\.gl|goo\.gl\/maps|maps\.app\.[a-z.]+)/i;
+/** Wikipedia article link in any language (desktop or m. mobile host). */
+const WIKI_RE = /https?:\/\/([a-z-]{2,3})\.(?:m\.)?wikipedia\.org\/wiki\/([^?#]+)/i;
 const FETCH_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36";
 const MAX_LINKS = 3;
@@ -77,6 +79,7 @@ Rules:
 - Every field value must be a plain string or number — never an object or array.
 - image_url: only set it when the source page/text/link digest contains a real image URL. Never invent one and never put a data URL in it.
 - Google Maps links: their digest carries the place name, coordinates and sometimes a Wikipedia photo URL. Use name → name/title, coordinates → lat/lng, the digest photo → image_url, and keep the Maps link as booking_url/source_url. If the digest says the place is not identifiable, ask the user.
+- Wikipedia links: their digest carries the article description and often a photo URL. Use the description for description/details (rewrite it briefly) and the photo for image_url when it fits; keep the link as source_url. You CAN read Wikipedia links — never tell the user you cannot access them.
 - Uploaded photos: when the user attaches a screenshot/photo and asks for it to become the picture of an item — a new booking OR an existing one (e.g. "add this photo to The Chalet #6") — propose a "create" (for a new item) or an "update" with that item's id and an empty fields object (a "label" naming the item is enough). The app uploads the photo and attaches it to the item automatically when the user confirms; never refuse this request.
 - Attached PDFs are booking confirmations (flights, hotels, rentals, events): read every page and extract ALL bookings they contain, including booking references, PNRs, seat numbers (put them in notes) and prices.
 - Prices: put the price as shown in cost_original with its ISO code in cost_currency (e.g. EUR, GBP, RON). Never invent exchange rates; do not set cost_ron yourself.
@@ -159,7 +162,13 @@ export class AssistantService {
     // carries the place name + coordinates and Wikipedia can supply a photo.
     const links = [...new Set(message.match(URL_RE) ?? [])].slice(0, MAX_LINKS);
     const digests = await Promise.all(
-      links.map((u) => (MAPS_RE.test(u) ? this.mapsDigest(u) : this.fetchLinkDigest(u)))
+      links.map((u) =>
+        MAPS_RE.test(u)
+          ? this.mapsDigest(u)
+          : WIKI_RE.test(u)
+            ? this.wikiDigest(u)
+            : this.fetchLinkDigest(u)
+      )
     );
 
     const content: any[] = [];
@@ -253,7 +262,9 @@ export class AssistantService {
       const html = (await res.text()).slice(0, 400_000);
       const pick = (re: RegExp) => {
         const m = re.exec(html);
-        return m ? m[1].replace(/\s+/g, " ").trim().slice(0, 300) : "";
+        // m[1] when the regex has a capture group, m[0] otherwise (e.g. the
+        // price regex) — reading m[1] blindly threw and killed the digest.
+        return m ? (m[1] ?? m[0]).replace(/\s+/g, " ").trim().slice(0, 300) : "";
       };
       const title =
         pick(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i) ||
@@ -273,6 +284,68 @@ export class AssistantService {
       }\ncontent: ${text}`;
     } catch {
       return `[link ${url}] could not be fetched — use the URL as booking_url if relevant.`;
+    }
+  }
+
+  /**
+   * Wikipedia article link: fetch the clean REST summary (lead paragraph +
+   * hero photo) instead of scraping the heavy article HTML. Falls back to
+   * the generic digest when the article/summary is unavailable.
+   */
+  private async wikiDigest(url: string): Promise<string> {
+    const m = WIKI_RE.exec(url);
+    const lang = m?.[1] || "en";
+    let title = m?.[2] || "";
+    try {
+      title = decodeURIComponent(title);
+    } catch {
+      /* keep raw */
+    }
+    title = title.replace(/_/g, " ").trim();
+    if (!title) return this.fetchLinkDigest(url);
+
+    const { photo, desc } = await this.wikiSummary(lang, title);
+    if (!desc && !photo) return this.fetchLinkDigest(url);
+
+    const lines = [`[link ${url}] Wikipedia article: ${title}`];
+    if (desc) lines.push(`description: ${desc}`);
+    if (photo) lines.push(`photo (real image URL, safe to use as image_url): ${photo}`);
+    lines.push(
+      "Use the description to fill the item's description/details (rewrite it briefly, in the user's language) " +
+        "and set image_url to the photo above when it fits the item. Keep the Wikipedia link as source_url."
+    );
+    return lines.join("\n");
+  }
+
+  /**
+   * Wikipedia page summary (keyless REST API) → lead-paragraph description +
+   * a usable photo URL. Both empty when the page doesn't exist or fails.
+   */
+  private async wikiSummary(
+    lang: string,
+    title: string
+  ): Promise<{ photo: string; desc: string }> {
+    try {
+      const r = await fetch(
+        `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+          title.replace(/ /g, "_")
+        )}`,
+        { signal: AbortSignal.timeout(6000), headers: { "User-Agent": FETCH_UA } }
+      );
+      if (!r.ok) return { photo: "", desc: "" };
+      const j: any = await r.json();
+      const photo =
+        [j?.originalimage?.source, j?.thumbnail?.source]
+          .map((s) => String(s || ""))
+          // Logos/maps rendered as SVG are useless as booking photos.
+          .filter((s) => s && !/\.svg(\.|$|\/)/i.test(s.split("?")[0]))
+          // Wikimedia thumbs accept any width — cap originals at 1280px so
+          // a 20MB hero photo doesn't end up as the item image.
+          .map((s) => s.replace(/\/\d{3,4}px-/, "/1280px-"))[0] || "";
+      const desc = String(j?.extract || "").replace(/\s+/g, " ").slice(0, 1200);
+      return { photo, desc };
+    } catch {
+      return { photo: "", desc: "" };
     }
   }
 
@@ -336,30 +409,9 @@ export class AssistantService {
     }
 
     // Best-effort photo + description from Wikipedia (keyless REST API).
-    let photo = "";
-    let wikiDesc = "";
-    if (name) {
-      try {
-        const r = await fetch(
-          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name)}`,
-          { signal: AbortSignal.timeout(6000), headers: { "User-Agent": FETCH_UA } }
-        );
-        if (r.ok) {
-          const j: any = await r.json();
-          const candidates = [j?.originalimage?.source, j?.thumbnail?.source]
-            .map((s) => String(s || ""))
-            // Logos/maps rendered as SVG are useless as booking photos.
-            .filter((s) => s && !/\.svg(\.|$|\/)/i.test(s.split("?")[0]))
-            // Wikimedia thumbs accept any width — cap originals at 1280px so
-            // a 20MB hero photo doesn't end up as the item image.
-            .map((s) => s.replace(/\/\d{3,4}px-/, "/1280px-"));
-          photo = candidates[0] || "";
-          wikiDesc = String(j?.extract || "").replace(/\s+/g, " ").slice(0, 400);
-        }
-      } catch {
-        /* photo is optional */
-      }
-    }
+    const { photo, desc: wikiDesc } = name
+      ? await this.wikiSummary("en", name)
+      : { photo: "", desc: "" };
 
     const lines = [`[link ${url}] Google Maps place`];
     lines.push(`name: ${name || "(not identifiable from the link)"}`);
