@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Button } from "@heroui/react";
 import { Skeleton } from "@/components/Skeleton";
 import { useTrip } from "@/lib/trip";
 import { useAuth } from "@/lib/auth";
@@ -60,15 +61,37 @@ export default function LandingPage() {
         )}
 
         {!loading && !user && (
-          <div className="glass flex flex-col items-center gap-2 rounded-2xl p-10 text-center">
+          <div className="glass flex flex-col items-center gap-3 rounded-2xl p-10 text-center">
             <span className="text-3xl">
               <Icon name="lock" />
             </span>
             <p className="font-semibold">Trips are private</p>
             <p className="max-w-md text-sm text-muted">
-              Sign in to open the trips assigned to your account. New here?
-              Create your passkey account first — an admin will activate it.
+              Create your passkey account first — an admin will activate it and
+              assign you to a trip. Already have an account? Sign in instead.
             </p>
+            <div className="mt-2 flex flex-col items-center gap-2 sm:flex-row">
+              <Button
+                variant="primary"
+                onPress={() =>
+                  window.dispatchEvent(
+                    new CustomEvent("open-login", { detail: { view: "signup" } })
+                  )
+                }
+              >
+                <Icon name="key" className="mr-1.5" /> Create account
+              </Button>
+              <Button
+                variant="secondary"
+                onPress={() =>
+                  window.dispatchEvent(
+                    new CustomEvent("open-login", { detail: { view: "signin" } })
+                  )
+                }
+              >
+                Sign in
+              </Button>
+            </div>
           </div>
         )}
 

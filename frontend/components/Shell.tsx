@@ -33,6 +33,20 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const { trips, trip, slug, goToTrip } = useTrip();
   const [loginOpen, setLoginOpen] = useState(false);
   const loginState = useOverlayState({ isOpen: loginOpen, onOpenChange: setLoginOpen });
+  /** Which tab the login modal opens on (see the "open-login" event below). */
+  const [loginView, setLoginView] = useState<"signin" | "signup">("signin");
+
+  // Any page can open the auth modal on a chosen tab by dispatching:
+  // window.dispatchEvent(new CustomEvent("open-login", { detail: { view: "signup" } }))
+  useEffect(() => {
+    const onOpenLogin = (e: Event) => {
+      const v = (e as CustomEvent).detail?.view;
+      setLoginView(v === "signup" ? "signup" : "signin");
+      setLoginOpen(true);
+    };
+    window.addEventListener("open-login", onOpenLogin);
+    return () => window.removeEventListener("open-login", onOpenLogin);
+  }, []);
   const [passkeyOpen, setPasskeyOpen] = useState(false);
   const passkeyState = useOverlayState({ isOpen: passkeyOpen, onOpenChange: setPasskeyOpen });
 
@@ -241,7 +255,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                 )}
               </div>
             ) : (
-              <Button size="sm" variant="secondary" onPress={loginState.open}>
+              <Button size="sm" variant="secondary" onPress={() => { setLoginView("signin"); loginState.open(); }}>
                 Sign in
               </Button>
             )}
@@ -331,7 +345,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             {/* Contextual right-hand slot */}
             {!user ? (
               <div className="shrink-0 pl-1 pr-2">
-                <Button size="sm" variant="secondary" onPress={loginState.open}>
+                <Button size="sm" variant="secondary" onPress={() => { setLoginView("signin"); loginState.open(); }}>
                   Sign in
                 </Button>
               </div>
@@ -478,6 +492,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                   variant="secondary"
                   onPress={() => {
                     setDrawerOpen(false);
+                    setLoginView("signin");
                     loginState.open();
                   }}
                 >
@@ -489,7 +504,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      <LoginModal state={loginState} />
+      <LoginModal state={loginState} initialView={loginView} />
       <PasskeyModal state={passkeyState} />
       <InstallPrompt />
     </div>

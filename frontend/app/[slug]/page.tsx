@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { Card, Chip } from "@heroui/react";
+import { Button, Card, Chip } from "@heroui/react";
 import { Skeleton } from "@/components/Skeleton";
 import { useTripData } from "@/lib/useTripData";
 import { useTrip } from "@/lib/trip";
@@ -130,8 +130,32 @@ export default function ItineraryPage() {
         <p className="mt-1 text-sm text-muted">
           {user
             ? `The trip /${slug} doesn't exist or isn't assigned to your account. Ask an admin to assign you.`
-            : "Trips are private — sign in (or create a passkey account) and an admin needs to assign the trip to you."}
+            : "Trips are private — create a passkey account (an admin will activate it and assign the trip) or sign in if you already have one."}
         </p>
+        {!user && (
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              onPress={() =>
+                window.dispatchEvent(
+                  new CustomEvent("open-login", { detail: { view: "signup" } })
+                )
+              }
+            >
+              <Icon name="key" className="mr-1.5" /> Create account
+            </Button>
+            <Button
+              variant="secondary"
+              onPress={() =>
+                window.dispatchEvent(
+                  new CustomEvent("open-login", { detail: { view: "signin" } })
+                )
+              }
+            >
+              Sign in
+            </Button>
+          </div>
+        )}
       </Card>
     );
 
