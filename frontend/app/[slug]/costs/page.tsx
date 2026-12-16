@@ -8,6 +8,7 @@ import {
 import { Skeleton } from "@/components/Skeleton";
 import Reveal from "@/components/Reveal";
 import PhotoField from "@/components/PhotoField";
+import { PhotoSlot } from "@/components/PhotoSlot";
 import AssetImage from "@/components/AssetImage";
 import { Icon, type IconName } from "@/components/Icon";
 import { useTripData } from "@/lib/useTripData";
@@ -80,6 +81,20 @@ export default function CostsPage() {
       toast(e instanceof Error ? e.message : "Could not change status", { variant: "danger" });
     }
   };
+
+  // Quick photo upload from the empty-photo placeholder on stay/activity
+  // cards (flights & transports intentionally have no slot).
+  const uploadPhoto =
+    (kind: "accommodations" | "activities", id: number, label: string) =>
+    async (url: string) => {
+      try {
+        await api.update(`/trips/${slug}/${kind}`, id, { image_url: url });
+        refresh();
+        toast(`Photo added to "${label}"`, { variant: "success" });
+      } catch (e) {
+        toast(e instanceof Error ? e.message : "Could not save photo", { variant: "danger" });
+      }
+    };
 
   // Global draft/confirmed filter — shared with the itinerary and the map.
   const statusFilter = useStatusFilter();
@@ -462,6 +477,15 @@ export default function CostsPage() {
             <ItemCard
               title={a.name}
               image={a.image_url}
+              photoSlot={
+                editable ? (
+                  <PhotoSlot
+                    onUploaded={uploadPhoto("accommodations", a.id, a.name)}
+                    label="Add photo"
+                    hint="click or drop"
+                  />
+                ) : undefined
+              }
               subtitle={a.location}
               meta={`${fmtDate(a.check_in)} → ${fmtDate(a.check_out)}`}
               badge={`${a.nights} ${a.nights === 1 ? "night" : "nights"}`}
@@ -561,6 +585,15 @@ export default function CostsPage() {
             <ItemCard
               title={a.title}
               image={a.image_url}
+              photoSlot={
+                editable ? (
+                  <PhotoSlot
+                    onUploaded={uploadPhoto("activities", a.id, a.title)}
+                    label="Add photo"
+                    hint="click or drop"
+                  />
+                ) : undefined
+              }
               subtitle={a.description}
               meta={fmtDate(a.activity_date)}
               badge={a.category}
@@ -782,7 +815,7 @@ const updatedLabel = (by?: string | null, at?: string | null) =>
     ? `Updated by ${by} · ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
     : null;
 
-function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info, paidInfo, original, image, planStatus, onStatusChange, onOpen, onSwipeLeft }: {
+function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info, paidInfo, original, image, photoSlot, planStatus, onStatusChange, onOpen, onSwipeLeft }: {
   title: string;
   /** Draft/confirmed workflow state, always shown as a chip. */
   planStatus?: string | null;
@@ -790,6 +823,9 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
   onStatusChange?: (s: PlanStatus) => void;
   /** Main image of the entry (booking photo / activity photo), if any. */
   image?: string | null;
+  /** Editors: click/drop upload placeholder shown where the photo would be
+   *  when there is none (stays & activities only). */
+  photoSlot?: ReactNode;
   subtitle?: string | null;
   meta?: string | null;
   badge?: string | null;
@@ -889,7 +925,7 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
           onOpen ? "cursor-pointer select-none" : ""
         } ${dx ? "" : "transition-transform duration-200"}`}
       >
-      {image && (
+      {image ? (
         <AssetImage
           src={image}
           alt=""
@@ -898,6 +934,8 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
           sizes="(max-width: 640px) 100vw, 400px"
           className="max-h-56 w-full shrink-0 object-cover"
         />
+      ) : (
+        photoSlot && <div className="h-36 w-full shrink-0">{photoSlot}</div>
       )}
       <div className="flex flex-1 flex-col gap-2 p-4">
         <div className="flex items-start justify-between gap-2">

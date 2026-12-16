@@ -43,6 +43,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   list: <T,>(path: string) => req<T[]>(path),
+  get: <T,>(path: string) => req<T>(path),
   create: <T,>(path: string, data: Record<string, unknown>) =>
     req<T>(path, { method: "POST", body: JSON.stringify(data) }),
   update: <T,>(path: string, id: number, data: Record<string, unknown>) =>

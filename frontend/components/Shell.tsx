@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from "@/lib/auth";
 import { TripProvider, useTrip } from "@/lib/trip";
 import { tripDateLabel } from "@/lib/types";
 import InstallPrompt from "./InstallPrompt";
+import { SharedPhotoAssign } from "./SharedPhotoAssign";
 import LoginModal from "./LoginModal";
 import PasskeyModal from "./PasskeyModal";
 import AssetImage from "./AssetImage";
@@ -512,6 +513,8 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       <LoginModal state={loginState} initialView={loginView} />
       <PasskeyModal state={passkeyState} />
       <InstallPrompt />
+      {/* Photos shared into the PWA land here: pick trip + item to assign. */}
+      <SharedPhotoAssign />
     </div>
   );
 }

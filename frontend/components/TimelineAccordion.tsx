@@ -27,6 +27,7 @@ export function TimelineAccordion({
   chips,
   image,
   imageCredit,
+  photoSlot,
   updated,
   defaultOpen = false,
   editHref,
@@ -41,6 +42,9 @@ export function TimelineAccordion({
   chips?: ReactNode;
   image?: string | null;
   imageCredit?: ReactNode;
+  /** Editors: click/drop-to-upload placeholder shown where the photo would
+   *  be (collapsed thumbnail + expanded figure) when there is no image. */
+  photoSlot?: ReactNode;
   /** "Updated by X · date" caption shown at the bottom of the expanded card. */
   updated?: string | null;
   defaultOpen?: boolean;
@@ -145,18 +149,22 @@ export function TimelineAccordion({
                 // room so the row doesn't feel squashed (image cards are
                 // already tall from the 4.5rem photo). Mobile keeps p-2.5.
                 className={`flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left ${
-                  image ? "px-2 py-1.5" : "px-3 py-3"
+                  image || photoSlot ? "px-2 py-1.5" : "px-3 py-3"
                 }`}
               >
-                {image && (
+                {(image || photoSlot) && (
                   <span className="h-[4.5rem] w-28 shrink-0 overflow-hidden rounded-xl ring-1 ring-foreground/10">
-                    <AssetImage
-                      src={image}
-                      alt=""
-                      width={112}
-                      height={72}
-                      className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-110"
-                    />
+                    {image ? (
+                      <AssetImage
+                        src={image}
+                        alt=""
+                        width={112}
+                        height={72}
+                        className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-110"
+                      />
+                    ) : (
+                      photoSlot
+                    )}
                   </span>
                 )}
                 <span className="min-w-0 flex-1">
@@ -205,7 +213,7 @@ export function TimelineAccordion({
             {/* Two-column on desktop: photo left, text right. Stacked on
                 mobile (photo on top, full width). */}
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:gap-3.5">
-              {image && (
+              {image ? (
                 <figure className="w-full shrink-0 sm:w-[55%] sm:max-w-[480px]">
                   {/* Keep the photo's original aspect ratio; the column caps
                       its width so it never dominates the card. next/image's
@@ -227,6 +235,12 @@ export function TimelineAccordion({
                     </figcaption>
                   )}
                 </figure>
+              ) : (
+                photoSlot && (
+                  <div className="h-44 w-full shrink-0 overflow-hidden rounded-xl sm:w-[55%] sm:max-w-[480px]">
+                    {photoSlot}
+                  </div>
+                )
               )}
               <div className="min-w-0 flex-1">
                 {children}

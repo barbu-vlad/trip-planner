@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { TimelineAccordion } from "@/components/TimelineAccordion";
 import { TimelineBullet, bulletMeta, chipTint, TIMELINE_STYLE } from "@/components/TimelineBullet";
 import EditLink from "@/components/EditLink";
+import { PhotoSlot } from "@/components/PhotoSlot";
 import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
@@ -118,6 +119,18 @@ export default function ItineraryPage() {
       /* keep the previous state; the chip re-renders from the data */
     }
   };
+
+  // Photo quick-upload from the empty-photo placeholder on stay/activity
+  // cards (flights & transports intentionally have no slot).
+  const uploadPhoto =
+    (kind: "accommodations" | "activities", id: number) => async (url: string) => {
+      try {
+        await api.update(`/trips/${slug}/${kind}`, id, { image_url: url });
+        refresh();
+      } catch {
+        /* the slot keeps its placeholder on failure */
+      }
+    };
 
 
   // Handoff from the booking assistant: an item was just applied and the
@@ -305,6 +318,9 @@ export default function ItineraryPage() {
           accent={meta.color}
           editHref={editHref("accommodations", a.id)}
           onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, st) : undefined}
+          photoSlot={
+            editable ? <PhotoSlot onUploaded={uploadPhoto("accommodations", a.id)} label="Add photo" hint="click or drop" /> : undefined
+          }
         />
       ) });
     }
@@ -316,6 +332,9 @@ export default function ItineraryPage() {
           accent={meta.color}
           editHref={editHref("accommodations", a.id)}
           onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, st) : undefined}
+          photoSlot={
+            editable ? <PhotoSlot onUploaded={uploadPhoto("accommodations", a.id)} label="Add photo" hint="click or drop" /> : undefined
+          }
         />
       ) });
     }
@@ -340,6 +359,9 @@ export default function ItineraryPage() {
           accent={meta.color}
           editHref={editHref("activities", act.id)}
           onStatusChange={editable ? (st) => changeStatus("activities", act.id, st) : undefined}
+          photoSlot={
+            editable ? <PhotoSlot onUploaded={uploadPhoto("activities", act.id)} label="Add photo" hint="click or drop" /> : undefined
+          }
         />
       ),
     });
@@ -806,7 +828,7 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
   );
 }
 
-function CheckOutCard({ stay: a, editHref, onStatusChange, accent }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string }) {
+function CheckOutCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string; photoSlot?: ReactNode }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
@@ -826,6 +848,7 @@ function CheckOutCard({ stay: a, editHref, onStatusChange, accent }: { stay: Acc
       }
       image={a.image_url}
       imageCredit="Photo: Booking.com"
+      photoSlot={photoSlot}
       updated={updatedLabel(a.updated_by, a.updated_at)}
     >
       {a.address && <p className="text-sm text-muted">{a.address}</p>}
@@ -835,7 +858,7 @@ function CheckOutCard({ stay: a, editHref, onStatusChange, accent }: { stay: Acc
   );
 }
 
-function CheckInCard({ stay: a, editHref, onStatusChange, accent }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string }) {
+function CheckInCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string; photoSlot?: ReactNode }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
@@ -855,6 +878,7 @@ function CheckInCard({ stay: a, editHref, onStatusChange, accent }: { stay: Acco
       }
       image={a.image_url}
       imageCredit="Photo: Booking.com"
+      photoSlot={photoSlot}
       updated={updatedLabel(a.updated_by, a.updated_at)}
     >
       {a.address && <p className="text-sm text-muted">{a.address}</p>}
@@ -881,12 +905,14 @@ function ActivityCard({
   editHref,
   onStatusChange,
   accent,
+  photoSlot,
 }: {
   activity: Activity;
   stay: Accommodation | null;
   editHref?: string;
   onStatusChange?: (s: PlanStatus) => void;
   accent?: string;
+  photoSlot?: ReactNode;
 }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
@@ -898,6 +924,7 @@ function ActivityCard({
       chips={<StatusSelect status={act.plan_status} onChange={onStatusChange} ariaLabel="Activity status" />}
       editHref={editHref}
       image={act.image_url}
+      photoSlot={photoSlot}
       imageCredit={
         act.source_url ? (
           <>

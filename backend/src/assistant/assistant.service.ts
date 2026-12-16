@@ -99,12 +99,78 @@ Rules:
 @Injectable()
 export class AssistantService {
   private readonly logger = new Logger("assistant");
+  /** Title → suggested photo (nulls cached too, so misses aren't retried). */
+  private readonly photoCache = new Map<
+    string,
+    { image_url: string | null; source_url: string | null }
+  >();
 
   constructor(
     private readonly config: AppConfigService,
     private readonly db: DbService,
     private readonly trips: TripsService
   ) {}
+
+  /**
+   * GET /api/assistant/suggest-image — suggest a real photo for a named
+   * place (proposal cards without an image). Tries the exact Wikipedia
+   * article first, then the best search hit with a page image. Returns nulls
+   * when nothing suitable exists — the UI then just offers manual upload.
+   * The photo comes from a verified Wikimedia page, so it is never an
+   * invented URL.
+   */
+  async suggestImage(
+    title: string
+  ): Promise<{ image_url: string | null; source_url: string | null }> {
+    const clean = String(title || "").trim().slice(0, 120);
+    if (!clean) return { image_url: null, source_url: null };
+    const cacheKey = clean.toLowerCase();
+    const cached = this.photoCache.get(cacheKey);
+    if (cached) return cached;
+
+    let result: { image_url: string | null; source_url: string | null } = {
+      image_url: null,
+      source_url: null,
+    };
+    const wikiUrl = (t: string) =>
+      `https://en.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, "_"))}`;
+
+    // 1) Exact article (fast path — most attraction names resolve directly).
+    const { photo } = await this.wikiSummary("en", clean);
+    if (photo) result = { image_url: photo, source_url: wikiUrl(clean) };
+
+    // 2) No article → best search hit that carries a page image.
+    if (!result.image_url) {
+      try {
+        const r = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*` +
+            `&generator=search&gsrsearch=${encodeURIComponent(clean)}&gsrlimit=1` +
+            `&prop=pageimages&piprop=original|thumbnail&pithumbsize=1280`,
+          { signal: AbortSignal.timeout(6000), headers: { "User-Agent": FETCH_UA } }
+        );
+        if (r.ok) {
+          const j: any = await r.json();
+          const pages: any[] = Object.values(j?.query?.pages ?? {});
+          const img = pages[0]?.pageimages;
+          const src = [img?.original, img?.thumbnail]
+            .map((s: unknown) => String(s || ""))
+            // SVG logos/maps are useless as photos; cap huge originals.
+            .filter((s: string) => s && !/\.svg(\.|$|\/)/i.test(s.split("?")[0]))
+            .map((s: string) => s.replace(/\/\d{3,4}px-/, "/1280px-"))[0];
+          if (src) {
+            const t = pages[0]?.title ? String(pages[0].title) : clean;
+            result = { image_url: src, source_url: wikiUrl(t) };
+          }
+        }
+      } catch {
+        /* no suggestion available */
+      }
+    }
+
+    if (this.photoCache.size > 200) this.photoCache.clear();
+    this.photoCache.set(cacheKey, result);
+    return result;
+  }
 
   /**
    * POST /api/assistant/chat — extract booking proposals from a message with

@@ -34,6 +34,8 @@ import {
   faTriangleExclamation,
   faUsers,
   faXmark,
+  faImage,
+  faCamera,
 } from "@fortawesome/free-solid-svg-icons";
 
 /**
@@ -76,6 +78,8 @@ export const ICONS = {
   transfer: faMoneyBillTransfer, // 💱 other-currency entry
   card: faCreditCard, // 💳 paid by
   trash: faTrash, // 🗑 delete
+  image: faImage, // 🖼 photo placeholder / add photo
+  camera: faCamera, // 📷 take a photo
 } satisfies Record<string, IconDefinition>;
 
 export type IconName = keyof typeof ICONS;

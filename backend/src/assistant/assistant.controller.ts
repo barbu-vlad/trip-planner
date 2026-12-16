@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Post, Query, UseGuards } from "@nestjs/common";
 import { AuthGuard, CurrentUser, type AuthUser } from "../auth/auth.guards";
 import { AssistantService, type ChatResult } from "./assistant.service";
 
@@ -17,5 +17,15 @@ export class AssistantController {
   @Post("chat")
   chat(@Body() body: any, @CurrentUser() user: AuthUser): Promise<ChatResult> {
     return this.assistant.chat(body || {}, user);
+  }
+
+  /**
+   * GET /api/assistant/suggest-image?title=… — a verified Wikipedia/Wikimedia
+   * photo for a named place, used to pre-fill image-less proposal cards so
+   * users don't have to find and attach a photo themselves.
+   */
+  @Get("suggest-image")
+  suggestImage(@Query("title") title: string) {
+    return this.assistant.suggestImage(title || "");
   }
 }

@@ -169,6 +169,34 @@ async function uploadImage(dataUrl: string): Promise<string | null> {
   }
 }
 
+/* ---------- Photo suggestions (Wikipedia/Wikimedia lead images) ---------- */
+
+interface PhotoSuggestion {
+  url: string;
+  source: string | null;
+}
+
+/** Module-wide cache so the same title isn't looked up twice per session
+ *  (nulls cached too — a failed lookup isn't retried on every render). */
+const suggestionCache = new Map<string, PhotoSuggestion | null>();
+
+async function fetchPhotoSuggestion(title: string): Promise<PhotoSuggestion | null> {
+  const key = title.trim().toLowerCase();
+  if (!key) return null;
+  const cached = suggestionCache.get(key);
+  if (cached !== undefined) return cached;
+  try {
+    const res = await api.get<{ image_url: string | null; source_url: string | null }>(
+      `/assistant/suggest-image?title=${encodeURIComponent(title)}`
+    );
+    const value = res.image_url ? { url: res.image_url, source: res.source_url } : null;
+    suggestionCache.set(key, value);
+    return value;
+  } catch {
+    return null; // network failure — don't cache, allow a later retry
+  }
+}
+
 export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
   const { canEdit } = useAuth();
   const { trip, slug } = useTrip();
@@ -191,8 +219,55 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
    */
   const [historyStart, setHistoryStart] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
+  /** Mobile-only direct camera capture (separate input with capture attr). */
+  const camRef = useRef<HTMLInputElement>(null);
+  /** Hidden input behind each proposal card's "Add photo" button. */
+  const overrideInputRef = useRef<HTMLInputElement>(null);
+  /** Which proposal card the override input should feed ("msgIdx:propIdx"). */
+  const overrideKeyRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  /** Photos the user attached to a specific proposal after the fact
+   *  ("msgIdx:propIdx" → uploaded URL) — they win over attached messages
+   *  and suggestions when the proposal is applied. */
+  const [photoOverrides, setPhotoOverrides] = useState<Record<string, string>>({});
+  /** Wikipedia/Wikimedia photo suggestions per proposal card. */
+  const [suggestions, setSuggestions] = useState<Record<string, PhotoSuggestion | null>>({});
+
+  // Lazily fetch a photo suggestion for every image-less proposal so the
+  // user doesn't have to find and attach a picture themselves.
+  useEffect(() => {
+    for (const [mi, m] of messages.entries()) {
+      if (m.role !== "assistant" || !m.proposals) continue;
+      m.proposals.forEach((p, pi) => {
+        const key = `${mi}:${pi}`;
+        if (p.action === "delete" || !IMAGE_ENTITIES.has(p.entity)) return;
+        if (displayValue(p.fields.image_url)) return; // model already has one
+        const title = displayValue(p.fields.name || p.fields.title);
+        if (!title) return;
+        if (key in suggestions) return;
+        if (suggestionCache.has(title.trim().toLowerCase())) {
+          const cached = suggestionCache.get(title.trim().toLowerCase()) ?? null;
+          setSuggestions((prev) => ({ ...prev, [key]: cached }));
+          return;
+        }
+        void fetchPhotoSuggestion(title).then((s) =>
+          setSuggestions((prev) => ({ ...prev, [key]: s }))
+        );
+      });
+    }
+  }, [messages, suggestions]);
+
+  /** Upload a photo picked/dropped for one proposal card. */
+  const addProposalPhoto = useCallback(async (key: string, file: File) => {
+    try {
+      const { uploadPhotoFile } = await import("@/components/PhotoSlot");
+      const url = await uploadPhotoFile(file);
+      setPhotoOverrides((prev) => ({ ...prev, [key]: url }));
+    } catch {
+      /* the card keeps its previous tile */
+    }
+  }, []);
 
   // Grow the textarea with its content (1 → ~7 lines) so the whole message
   // stays visible; beyond that it scrolls inside the box.
@@ -303,17 +378,21 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
       try {
         const path = `/trips/${slug}/${p.entity}`;
         const payload = toApiPayload(p, trip?.currency || "RON", rates?.rates);
-        // Attach the user's screenshot to the booking when it accepts photos
-        // (create or update) and the model didn't find a proper image URL
-        // of its own.
-        if (
-          p.action !== "delete" &&
-          IMAGE_ENTITIES.has(p.entity) &&
-          !payload.image_url &&
-          msg?.images?.length
-        ) {
-          const url = await uploadImage(msg.images[0]);
-          if (url) payload.image_url = url;
+        // Fill a missing photo in priority order: a photo the user attached
+        // to this proposal card after the fact, then the Wikipedia suggestion,
+        // then the screenshot attached to the message that produced it.
+        if (p.action !== "delete" && IMAGE_ENTITIES.has(p.entity) && !payload.image_url) {
+          const oKey = `${msgIdx}:${pIdx}`;
+          const override = photoOverrides[oKey];
+          const sug = suggestions[oKey];
+          if (override) {
+            payload.image_url = override;
+          } else if (sug) {
+            payload.image_url = sug.url;
+          } else if (msg?.images?.length) {
+            const url = await uploadImage(msg.images[0]);
+            if (url) payload.image_url = url;
+          }
         }
         // Remember the item so closing the assistant can navigate to the
         // itinerary and highlight it (creates return the full inserted row).
@@ -362,7 +441,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         );
       }
     },
-    [messages, slug, trip, rates, onChanged]
+    [messages, slug, trip, rates, onChanged, photoOverrides, suggestions]
   );
 
   /** Apply every not-yet-added proposal of one message in order — the
@@ -480,6 +559,24 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                     <span className="text-[13px]">{s.text}</span>
                   </div>
                 ))}
+                {/* One-tap photo: opens the camera/gallery directly instead
+                    of making the user find the attach button first. */}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => camRef.current?.click()}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-accent/30 bg-accent/8 px-3 py-2 text-[13px] font-semibold text-accent transition hover:bg-accent/15"
+                  >
+                    <Icon name="camera" /> I have a photo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-foreground/15 bg-foreground/4 px-3 py-2 text-[13px] font-medium transition hover:bg-foreground/8"
+                  >
+                    <Icon name="image" /> From gallery / file
+                  </button>
+                </div>
                 <p className="text-xs text-muted">
                   <strong>Photos:</strong> Google Maps and booking links rarely carry images, so paste or
                   attach the picture itself (you can also share a direct public image link ending in
@@ -557,6 +654,18 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                         .filter(([k, v]) => !HIDDEN_FIELDS.has(k) && displayValue(v))
                         .slice(0, 8);
                       const imgUrl = displayValue(p.fields.image_url);
+                      // Photo shown on the tile, in priority order: model's
+                      // own URL → user's after-the-fact upload → screenshot
+                      // attached to the message → Wikipedia suggestion.
+                      const oKey = `${mi}:${pi}`;
+                      const override = photoOverrides[oKey];
+                      const sug = suggestions[oKey];
+                      const attachedPhoto = m.images?.[0];
+                      const photoSrc = imgUrl || override || attachedPhoto || sug?.url || "";
+                      const isSuggested = !imgUrl && !override && !attachedPhoto && !!sug;
+                      const hasPhoto = !!photoSrc;
+                      const sugSettled = oKey in suggestions;
+                      const canDropPhoto = p.action !== "delete" && IMAGE_ENTITIES.has(p.entity);
                       // The assistant may write the description/details itself
                       // (from its knowledge or link digests) — show it in full
                       // below the field grid so the user can review it before
@@ -568,11 +677,38 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                         <div
                           key={pi}
                           className="ml-9.5 overflow-hidden rounded-2xl border border-foreground/12 bg-foreground/4"
+                          // Drag a photo straight onto the card to attach it.
+                          onDragOver={canDropPhoto ? (e) => e.preventDefault() : undefined}
+                          onDrop={
+                            canDropPhoto
+                              ? (e) => {
+                                  const f = Array.from(e.dataTransfer.files).find((x) =>
+                                    x.type.startsWith("image/")
+                                  );
+                                  if (f) {
+                                    e.preventDefault();
+                                    void addProposalPhoto(oKey, f);
+                                  }
+                                }
+                              : undefined
+                          }
                         >
                           <div className="flex items-center gap-2.5 px-3.5 pt-3">
-                            {imgUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={imgUrl} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
+                            {photoSrc ? (
+                              <span className="relative shrink-0">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={photoSrc}
+                                  alt=""
+                                  className="h-11 w-11 rounded-xl object-cover"
+                                  title={isSuggested ? "Suggested photo (Wikipedia) — use the camera button to replace" : undefined}
+                                />
+                                {isSuggested && (
+                                  <span className="absolute -right-1 -bottom-1 rounded-full bg-foreground/85 px-1 text-[8px] font-semibold text-background">
+                                    sugg.
+                                  </span>
+                                )}
+                              </span>
                             ) : (
                               <span
                                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white"
@@ -620,7 +756,26 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                               )}
                             </div>
                           )}
+                          {canDropPhoto && !hasPhoto && sugSettled && (
+                            <p className="px-3.5 pt-2 text-[10px] leading-snug text-muted/80">
+                              No photo yet — add one here (or drop a file onto
+                              the card), or later from the trip page.
+                            </p>
+                          )}
                           <div className="flex items-center justify-end gap-2 border-t border-foreground/8 px-3.5 py-2">
+                            {canDropPhoto && state !== "done" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  overrideKeyRef.current = oKey;
+                                  overrideInputRef.current?.click();
+                                }}
+                                className="flex items-center gap-1.5 rounded-full border border-foreground/15 px-3 py-1.5 text-xs font-semibold text-muted transition hover:bg-foreground/8"
+                                title={hasPhoto ? "Replace the photo" : "Add a photo"}
+                              >
+                                <Icon name="camera" /> {hasPhoto ? "Replace" : "Photo"}
+                              </button>
+                            )}
                             {state === "done" ? (
                               <span className="flex items-center gap-1 text-xs font-medium text-emerald-600">
                                 <Icon name="check" /> Added to trip
@@ -713,6 +868,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
             </div>
           )}
           <div className="flex items-end gap-2 border-t border-foreground/10 px-4 py-3">
+            {/* Attach: images + PDFs (gallery/file picker). */}
             <input
               ref={fileRef}
               type="file"
@@ -724,14 +880,49 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                 e.target.value = "";
               }}
             />
+            {/* Direct camera capture (mobile): opens the camera app instead
+                of the file picker — one tap from photo to chat. */}
+            <input
+              ref={camRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                if (e.target.files) addFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            {/* Shared by every proposal card's "Photo" button. */}
+            <input
+              ref={overrideInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                const f = e.target.files?.[0];
+                const key = overrideKeyRef.current;
+                if (f && key) void addProposalPhoto(key, f);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              aria-label="Take a photo"
+              title="Take a photo"
+              onClick={() => camRef.current?.click()}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-foreground/15 text-muted transition hover:bg-foreground/8"
+            >
+              <Icon name="camera" />
+            </button>
             <button
               type="button"
               aria-label="Attach image or PDF"
               title="Attach screenshot or PDF"
               onClick={() => fileRef.current?.click()}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-foreground/15 text-base transition hover:bg-foreground/8"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-foreground/15 text-muted transition hover:bg-foreground/8"
             >
-              📷
+              <Icon name="image" />
             </button>
             <textarea
               ref={taRef}
