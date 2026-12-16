@@ -37,8 +37,15 @@ export interface Flight {
   booking_ref: string | null;
   route: string | null;
   flight_date: string | null;
+  /** Arrival date — differs from flight_date on overnight legs. */
+  arr_date?: string | null;
   dep_time: string | null;
   arr_time: string | null;
+  /** IANA time zone of each endpoint's area (e.g. "Europe/Bucharest"). */
+  dep_tz?: string | null;
+  arr_tz?: string | null;
+  /** Printed flight time in minutes (time-zone aware). */
+  duration_min?: number | null;
   cost_ron: number | string | null;
   notes: string | null;
   sort_order: number | null;

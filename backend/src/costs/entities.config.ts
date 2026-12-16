@@ -29,7 +29,8 @@ export const ENTITIES: Record<string, EntityConfig> = {
     // the poller then leaves those times alone.
     table: "flights",
     fields: [
-      "code", "airline", "booking_ref", "route", "flight_date", "dep_time", "arr_time",
+      "code", "airline", "booking_ref", "route", "flight_date", "arr_date",
+      "dep_time", "arr_time", "dep_tz", "arr_tz", "duration_min",
       "dep_sched", "arr_sched", "sched_manual", "cost_ron", "cost_currency",
       "cost_original", "notes", "sort_order", "image_url", "plan_status",
     ],

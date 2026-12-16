@@ -806,6 +806,23 @@ export default function ItineraryPage() {
 
 const hhmm = (s?: string | null) => (s && s.length >= 16 ? s.slice(11, 16) : null);
 
+/** Short time-zone label for an IANA zone ("EEST", "GMT") at a given date. */
+function zoneAbbr(tz?: string | null, date?: string | null): string | null {
+  if (!tz) return null;
+  try {
+    const d = date ? new Date(`${date}T12:00:00`) : new Date();
+    const part = new Intl.DateTimeFormat("en-GB", {
+      timeZone: tz,
+      timeZoneName: "short",
+    })
+      .formatToParts(d)
+      .find((p) => p.type === "timeZoneName");
+    return part?.value ?? null;
+  } catch {
+    return null; // unknown/invalid zone — just show the time
+  }
+}
+
 const updatedLabel = (by?: string | null, at?: string | null) =>
   by && at
     ? `Updated by ${by} · ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
@@ -867,6 +884,21 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
   const showDepEst = depEst && depEst !== schedDep;
   const showArrEst = arrEst && arrEst !== schedArr;
   const hasLive = Boolean(depAct || arrAct || showDepEst || showArrEst);
+  // Flight time in hh:mm (the confirmation's printed duration is already
+  // time-zone aware) and the arrival-day shift for overnight legs.
+  const durationLabel =
+    f.duration_min && f.duration_min > 0
+      ? `${String(Math.floor(f.duration_min / 60)).padStart(2, "0")}:${String(f.duration_min % 60).padStart(2, "0")}`
+      : null;
+  const arrPlus = (() => {
+    if (!f.arr_date || !f.flight_date) return null;
+    const d = Math.round(
+      (Date.parse(f.arr_date) - Date.parse(f.flight_date)) / 86_400_000
+    );
+    return d > 0 ? `${d}d` : null;
+  })();
+  const depZone = zoneAbbr(f.dep_tz, f.flight_date);
+  const arrZone = zoneAbbr(f.arr_tz, f.arr_date || f.flight_date);
   const logistics = [
     f.dep_terminal && `Terminal ${f.dep_terminal}`,
     f.dep_gate && `Gate ${f.dep_gate}`,
@@ -910,13 +942,19 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
           (EDI) → …"), falling back to the raw route text. */}
       <p className="mt-1 text-sm text-muted">{useResolvedRoute(f.route) ?? f.route}</p>
       <p className="text-sm">
-        {dep ? `dep ${dep}` : ""}
+        {dep ? `dep ${dep}${depZone ? ` ${depZone}` : ""}` : ""}
         {dep && arr ? " · " : ""}
-        {arr ? `arr ${arr}` : ""}
+        {arr ? `arr ${arr}${arrZone ? ` ${arrZone}` : ""}${arrPlus ? ` (+${arrPlus})` : ""}` : ""}
         {!dep && !arr && !f.dep_sched && !f.arr_sched ? "times TBC" : ""}
         {!dep && !arr && (f.dep_sched || f.arr_sched)
           ? `${schedDep ? `dep ${schedDep}` : ""}${schedDep && schedArr ? " · " : ""}${schedArr ? `arr ${schedArr}` : ""}`
           : ""}
+        {durationLabel ? (
+          <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-foreground/6 px-2 py-0.5 text-xs font-medium tabular-nums text-foreground/80">
+            <Icon name="stopwatch" className="text-[10px] opacity-70" />
+            {durationLabel}
+          </span>
+        ) : null}
       </p>
       {hasLive && (
         <p className="text-sm text-muted">

@@ -1363,6 +1363,11 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
           if (payload[f]) payload[f] = String(payload[f]).slice(0, 16).replace("T", " ");
         }
         payload.sched_manual = payload.sched_manual === "true";
+        // "hh:mm" duration -> minutes (UI-only key, never sent as-is).
+        const hm = String(payload.duration_hm ?? "").trim();
+        delete payload.duration_hm;
+        const m = hm.match(/^(\d{1,2}):([0-5]\d)$/);
+        payload.duration_min = m ? Number(m[1]) * 60 + Number(m[2]) : null;
       }
       for (const k of ["lat", "lng", "cost_ron", "nights", "sort_order"]) {
         if (payload[k] === "" || payload[k] === undefined) delete payload[k];
@@ -1463,7 +1468,8 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                         {field("code", "Flight number")}
                         {field("airline", "Airline")}
                         {field("booking_ref", "Booking reference")}
-                        {field("flight_date", "Date", "date")}
+                        {field("flight_date", "Departure date", "date")}
+                        {field("arr_date", "Arrival date", "date")}
                         {/* Departure / destination share one row (the map
                             draws its flight arc from both ends) — a paired
                             wrapper keeps them side by side instead of
@@ -1484,8 +1490,10 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             <Input />
                           </TextField>
                         </div>
-                        {/* Departs / Arrives likewise share their own row. */}
-                        <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-2">
+                        {/* Departs / Arrives / Duration share their own row.
+                            Duration is UI-only ("hh:mm") — parsed into
+                            duration_min on save. */}
+                        <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
                           <TextField value={form.dep_sched ?? ""} onChange={setValue("dep_sched")}>
                             <Label>Departs</Label>
                             <Input type="datetime-local" />
@@ -1493,6 +1501,10 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                           <TextField value={form.arr_sched ?? ""} onChange={setValue("arr_sched")}>
                             <Label>Arrives</Label>
                             <Input type="datetime-local" />
+                          </TextField>
+                          <TextField value={form.duration_hm ?? ""} onChange={setValue("duration_hm")}>
+                            <Label>Duration</Label>
+                            <Input inputMode="numeric" placeholder="03:45" />
                           </TextField>
                         </div>
                         <label className="flex items-center gap-2 text-sm text-muted sm:col-span-2">
@@ -1863,23 +1875,6 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                     </div>
                   </EditorSection>
                 )}
-                {/* Flights have no location, but they do take a photo. */}
-                {kind === "flights" && (
-                  <EditorSection
-                    title={
-                      <>
-                        <Icon name="pin" className="mr-1" /> Photo
-                      </>
-                    }
-                  >
-                    <PhotoField
-                      value={form.image_url ?? null}
-                      onChange={setValue("image_url")}
-                      label="Photo"
-                      hint="Paste an image link, or upload / drop a picture from your device."
-                    />
-                  </EditorSection>
-                )}
               </div>
             </Modal.Body>
             <Modal.Footer>
@@ -1921,6 +1916,11 @@ function blankForm(kind: string, item: Item | null): Record<string, string> {
     // datetime-local inputs want "YYYY-MM-DDTHH:MM"; the DB stores a space.
     for (const f of ["dep_sched", "arr_sched"]) {
       if (base[f]) base[f] = base[f].slice(0, 16).replace(" ", "T");
+    }
+    // Prefill the hh:mm duration input from the stored minutes.
+    const dm = Number((item as unknown as Record<string, unknown>)?.duration_min);
+    if (Number.isFinite(dm) && dm > 0) {
+      base.duration_hm = `${String(Math.floor(dm / 60)).padStart(2, "0")}:${String(dm % 60).padStart(2, "0")}`;
     }
     base.sched_manual = (item as Flight).sched_manual ? "true" : "false";
   }

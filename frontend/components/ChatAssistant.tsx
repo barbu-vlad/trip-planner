@@ -53,7 +53,9 @@ const ENTITY_META: Record<
 };
 
 /** Entities whose table has an image_url column. */
-const IMAGE_ENTITIES = new Set<Proposal["entity"]>(["accommodations", "flights", "activities", "transports"]);
+// Flights are deliberately absent: a photo on a flight card is noise —
+// booking confirmations never get their picture imported anymore.
+const IMAGE_ENTITIES = new Set<Proposal["entity"]>(["accommodations", "activities", "transports"]);
 
 /** Pretty labels for the fields shown on proposal cards. */
 const FIELD_LABELS: Record<string, string> = {
@@ -83,7 +85,7 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 /** Fields worth showing on the card (the rest stays in the payload). */
-const HIDDEN_FIELDS = new Set(["notes", "details", "description", "source_url", "sort_order", "image_url"]);
+const HIDDEN_FIELDS = new Set(["notes", "details", "description", "source_url", "sort_order", "image_url", "arr_date", "dep_tz", "arr_tz", "duration_min"]);
 
 /** Sparkle mark used for the assistant (no sparkles glyph in the icon set). */
 function SparkleIcon({ className = "" }: { className?: string }) {

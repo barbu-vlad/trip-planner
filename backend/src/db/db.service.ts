@@ -110,6 +110,13 @@ export class DbService implements OnModuleDestroy {
       -- Same-day sequence, like the other entities: the itinerary's drag &
       -- drop rewrites it (activities previously had no ordering at all).
       ALTER TABLE activities ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0;
+      -- Flight time zones & duration: booking confirmations carry each
+      -- airport's local time and the printed flight time — store them so
+      -- overnight/timezone-crossing legs display correctly.
+      ALTER TABLE flights ADD COLUMN IF NOT EXISTS arr_date DATE;
+      ALTER TABLE flights ADD COLUMN IF NOT EXISTS dep_tz TEXT;
+      ALTER TABLE flights ADD COLUMN IF NOT EXISTS arr_tz TEXT;
+      ALTER TABLE flights ADD COLUMN IF NOT EXISTS duration_min INTEGER;
       -- Where the activity photo/description came from (Wikipedia/Commons),
       -- shown as a "read more" link + photo credit in the timeline accordion.
       ALTER TABLE activities ADD COLUMN IF NOT EXISTS source_url TEXT;
