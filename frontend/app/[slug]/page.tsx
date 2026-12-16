@@ -161,14 +161,186 @@ export default function ItineraryPage() {
     }
   };
 
-  // ---- Timeline drag & drop (editors only) ------------------------------
-  // Grab an event by its timeline bullet and drop it on another event of
-  // the SAME entity: within a day that rewrites the sort_order sequence,
-  // onto another day it also moves the item's date. Stays are excluded
+  // ---- Timeline drag & drop (editors only) — pointer events ------------
+  // One gesture system for mouse AND touch: on desktop, press and drag
+  // anywhere on a card; on touch, press & hold (~0.3 s) picks the card up
+  // (a normal swipe keeps scrolling). Dropping on another event of the
+  // SAME entity rewrites the sort_order sequence within that day; dropping
+  // on another day also moves the item's date. Stays are excluded
   // (check-in/check-out pair). The API lists items by sort_order, so the
   // re-sequenced values are exactly what the next render shows.
-  const [dragInfo, setDragInfo] = useState<{ entity: string; itemId: number } | null>(null);
-  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  type DragState = {
+    entity: string;
+    itemId: number;
+    fromId: string;
+    dx: number;
+    dy: number;
+    overId: string | null;
+    overPos: "before" | "after";
+  };
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const gestureRef = useRef<{
+    ev: { id: string; entity?: string; itemId?: number };
+    startX: number;
+    startY: number;
+    pointerType: string;
+    timer: number;
+    active: boolean;
+  } | null>(null);
+  const clickSuppressRef = useRef(false);
+
+  // One-time reordering tip (editors), dismissed per browser.
+  const [hintDismissed, setHintDismissed] = useState(true);
+  useEffect(() => {
+    try {
+      setHintDismissed(localStorage.getItem("itin-dnd-hint") === "1");
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const dismissHint = () => {
+    setHintDismissed(true);
+    try {
+      localStorage.setItem("itin-dnd-hint", "1");
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const setDragBoth = (d: DragState | null) => {
+    dragRef.current = d;
+    setDrag(d);
+  };
+
+  /** The event under the pointer (same entity only), plus before/after. */
+  const findOver = (x: number, y: number, entity: string, fromId: string) => {
+    for (const el of document.elementsFromPoint(x, y)) {
+      const host = (el as HTMLElement).closest?.("[data-ev-id]");
+      if (!host) continue;
+      const id = host.getAttribute("data-ev-id")!;
+      if (id === fromId || host.getAttribute("data-entity") !== entity) return null;
+      const r = host.getBoundingClientRect();
+      return {
+        id,
+        pos: (y < r.top + r.height / 2 ? "before" : "after") as "before" | "after",
+      };
+    }
+    return null;
+  };
+
+  // While a card is lifted, touch moves must not scroll the page.
+  const blockTouch = (e: TouchEvent) => {
+    if (dragRef.current) e.preventDefault();
+  };
+
+  const endGesture = () => {
+    const g = gestureRef.current;
+    if (g?.timer) window.clearTimeout(g.timer);
+    gestureRef.current = null;
+    window.removeEventListener("pointermove", onWinMove);
+    window.removeEventListener("pointerup", onWinUp);
+    window.removeEventListener("pointercancel", onWinCancel);
+    window.removeEventListener("touchmove", blockTouch, true);
+  };
+
+  const onWinMove = (e: PointerEvent) => {
+    const g = gestureRef.current;
+    if (!g || !g.ev.entity || g.ev.itemId == null) return;
+    const dx = e.clientX - g.startX;
+    const dy = e.clientY - g.startY;
+    if (!g.active) {
+      const moved = Math.hypot(dx, dy);
+      // Touch: movement before the hold fires means the user is scrolling.
+      if (g.pointerType !== "mouse" && moved > 10) return endGesture();
+      // Mouse: a few px of movement starts the drag (clicks stay clicks).
+      if (g.pointerType === "mouse" && moved < 6) return;
+      g.active = true;
+      try {
+        navigator.vibrate?.(10);
+      } catch {
+        /* ignore */
+      }
+    }
+    const over = findOver(e.clientX, e.clientY, g.ev.entity, g.ev.id);
+    setDragBoth({
+      entity: g.ev.entity,
+      itemId: g.ev.itemId,
+      fromId: g.ev.id,
+      dx,
+      dy,
+      overId: over?.id ?? null,
+      overPos: over?.pos ?? "before",
+    });
+  };
+
+  const onWinUp = () => {
+    const g = gestureRef.current;
+    const d = dragRef.current;
+    if (g?.active && d?.overId) {
+      // Swallow the click that would otherwise follow the drag.
+      clickSuppressRef.current = true;
+      window.setTimeout(() => {
+        clickSuppressRef.current = false;
+      }, 400);
+      const host = document.querySelector(`[data-ev-id="${CSS.escape(d.overId)}"]`);
+      const overEntity = host?.getAttribute("data-entity") || undefined;
+      const overItemId = host ? Number(host.getAttribute("data-item-id")) : NaN;
+      const dayDate = host?.getAttribute("data-day-date") || null;
+      if (overEntity && Number.isFinite(overItemId))
+        void moveEvent({ entity: d.entity, itemId: d.itemId }, dayDate, overEntity, overItemId);
+    }
+    setDragBoth(null);
+    endGesture();
+  };
+
+  const onWinCancel = () => {
+    setDragBoth(null);
+    endGesture();
+  };
+
+  const startDragGesture = (
+    e: React.PointerEvent,
+    ev: { id: string; entity?: string; itemId?: number }
+  ) => {
+    if (!editable || !ev.entity || ev.itemId == null || !DATE_FIELD[ev.entity]) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (gestureRef.current) return;
+    gestureRef.current = {
+      ev,
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerType: e.pointerType,
+      timer: 0,
+      active: false,
+    };
+    if (e.pointerType !== "mouse") {
+      // Press & hold picks the card up; a quick tap stays a tap.
+      gestureRef.current.timer = window.setTimeout(() => {
+        const g = gestureRef.current;
+        if (!g || !g.ev.entity || g.ev.itemId == null) return;
+        g.active = true;
+        try {
+          navigator.vibrate?.(10);
+        } catch {
+          /* ignore */
+        }
+        setDragBoth({
+          entity: g.ev.entity,
+          itemId: g.ev.itemId,
+          fromId: g.ev.id,
+          dx: 0,
+          dy: 0,
+          overId: null,
+          overPos: "before",
+        });
+      }, 320);
+    }
+    window.addEventListener("pointermove", onWinMove);
+    window.addEventListener("pointerup", onWinUp);
+    window.addEventListener("pointercancel", onWinCancel);
+    window.addEventListener("touchmove", blockTouch, true);
+  };
 
   const moveEvent = async (
     source: { entity: string; itemId: number },
@@ -723,6 +895,25 @@ export default function ItineraryPage() {
           One section per day. The date pill is a direct child of the section
           and `sticky`, so it pins under the site header while that day's
           events scroll past; the pulse node marks the day on the rail. */}
+      {editable && !hintDismissed && (
+        <Reveal>
+          <div className="glass mb-1 ml-1 flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs text-muted">
+            <Icon name="route" className="shrink-0 text-accent" />
+            <span className="min-w-0 flex-1">
+              Tip: drag a card to reorder it — drop it on another day to move its date.
+              <span className="hidden sm:inline"> On touch screens, press &amp; hold a card.</span>
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss tip"
+              onClick={dismissHint}
+              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition hover:bg-foreground/8 hover:text-foreground"
+            >
+              <Icon name="xmark" className="text-[10px]" />
+            </button>
+          </div>
+        </Reveal>
+      )}
       <div className="relative ml-1 flex flex-col border-l-2 border-foreground/10">
         {/* Gradient rail: a thin strip laid over the container's left border */}
         <span
@@ -741,36 +932,54 @@ export default function ItineraryPage() {
               </span>
             </h2>
             {day.events.map((ev) => {
-              // Drag & drop (editors, same-entity events only): grab the
-              // timeline bullet, drop onto another card of the same entity.
-              const draggable =
+              const canDrag =
                 editable && !!ev.entity && ev.itemId != null && !!DATE_FIELD[ev.entity];
-              const isDropTarget =
-                !!dragInfo && !!ev.entity && ev.entity === dragInfo.entity && dragOverId === ev.id;
+              const isDragged = drag?.fromId === ev.id;
+              const isOver = !!drag && drag.overId === ev.id && drag.entity === ev.entity;
               return (
                 <div
                   key={ev.id}
                   id={ev.entity && ev.itemId != null ? `item-${ev.entity}:${ev.itemId}` : undefined}
-                  onDragOver={(e) => {
-                    if (isDropTarget || (dragInfo && ev.entity === dragInfo.entity)) {
+                  data-ev-id={ev.id}
+                  data-entity={ev.entity}
+                  data-item-id={ev.itemId}
+                  data-day-date={day.date ?? ""}
+                  onPointerDown={(e) => startDragGesture(e, ev)}
+                  onClickCapture={(e) => {
+                    // Eat the click that follows a drag so cards don't open.
+                    if (clickSuppressRef.current) {
                       e.preventDefault();
-                      if (dragOverId !== ev.id) setDragOverId(ev.id);
+                      e.stopPropagation();
+                      clickSuppressRef.current = false;
                     }
                   }}
-                  onDragLeave={() => setDragOverId((v) => (v === ev.id ? null : v))}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragInfo && ev.entity && ev.itemId != null)
-                      void moveEvent(dragInfo, day.date, ev.entity, ev.itemId);
-                    setDragInfo(null);
-                    setDragOverId(null);
-                  }}
-                  className={
-                    isDropTarget
-                      ? "rounded-2xl ring-2 ring-accent/60 ring-offset-2 ring-offset-background"
+                  className={`relative rounded-2xl ${canDrag ? "cursor-grab active:cursor-grabbing" : ""}`}
+                  style={
+                    isDragged
+                      ? {
+                          transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.02) rotate(0.4deg)`,
+                          position: "relative",
+                          zIndex: 60,
+                          opacity: 0.96,
+                          touchAction: "none",
+                          boxShadow: "0 18px 40px -12px rgb(0 0 0 / 0.35)",
+                        }
                       : undefined
                   }
                 >
+                  {/* Insertion indicator at the drop position. */}
+                  {isOver && drag.overPos === "before" && (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute -top-1 left-8 right-0 h-[3px] rounded-full bg-accent shadow-[0_0_8px] shadow-accent/60"
+                    />
+                  )}
+                  {isOver && drag.overPos === "after" && (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute -bottom-1 left-8 right-0 h-[3px] rounded-full bg-accent shadow-[0_0_8px] shadow-accent/60"
+                    />
+                  )}
                   {/* Driving connector between the previous stop and this card
                       (road distance + estimated time, same OSRM data as the map) */}
                   {ev.leg && (
@@ -787,24 +996,12 @@ export default function ItineraryPage() {
                   )}
                   <Reveal className="relative py-2 pl-6">
                     {/* Category bullet on the rail — icon + tint = entry type;
-                        amber outline when the item is still a draft. For
-                        editors it doubles as the drag handle for reordering. */}
+                        amber outline when the item is still a draft. */}
                     <TimelineBullet
                       kind={ev.kind}
                       category={ev.category}
                       draft={ev.status === "draft"}
                       className="top-[18px]"
-                      draggable={draggable}
-                      title={draggable ? "Drag to reorder or move to another day" : undefined}
-                      onDragStart={(e) => {
-                        if (!draggable) return;
-                        e.dataTransfer.effectAllowed = "move";
-                        setDragInfo({ entity: ev.entity!, itemId: ev.itemId! });
-                      }}
-                      onDragEnd={() => {
-                        setDragInfo(null);
-                        setDragOverId(null);
-                      }}
                     />
                     {ev.node}
                   </Reveal>
