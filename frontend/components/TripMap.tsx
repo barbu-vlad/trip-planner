@@ -79,7 +79,11 @@ const navLinks = (leg: LegInfo) => {
     {
       key: "waze",
       label: "Waze",
-      url: `https://waze.com/ul?ll=${dest}&navigate=yes&desc=${to}`,
+      // Documented Waze deep-link shape (developers.google.com/waze/deeplinks):
+      // search by name (q) + navigate to the point (ll, comma URL-encoded).
+      // The old undocumented `desc` param sent users through a broken
+      // redirect chain onto the live-map directions page.
+      url: `https://www.waze.com/ul?q=${to}&ll=${eLat}%2C${eLng}&navigate=yes`,
     },
   ];
 };
@@ -693,7 +697,7 @@ export default function TripMap() {
             ${s.location || ""}<br>
             ${fmtDate(s.check_in)} → ${fmtDate(s.check_out)}<br>
             ${money(s.cost_ron, cur)} · ${s.nights} night(s)
-            ${s.booking_url ? `<br><a href="${s.booking_url}" target="_blank">Booking site ↗</a>` : ""}
+            ${s.booking_url ? `<br><a href="${s.booking_url}" target="_blank">Booking site ${faSvg("external", { size: 10, inline: true })}</a>` : ""}
           `;
         })
         .join("<hr>");
@@ -1131,7 +1135,7 @@ export default function TripMap() {
     const navHtml = navLinks(leg)
       .map(
         (n) =>
-          `<a href="${n.url}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600;text-decoration:none;white-space:nowrap">${n.label} ↗</a>`
+          `<a href="${n.url}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600;text-decoration:none;white-space:nowrap">${n.label} ${faSvg("external", { size: 10, inline: true })}</a>`
       )
       .join('&emsp;·&emsp;');
     // offset [0, 0]: the popup's arrow tip sits exactly on the anchor point,

@@ -32,6 +32,7 @@ import {
   faTrain,
   faTrash,
   faTriangleExclamation,
+  faUpRightFromSquare,
   faUsers,
   faXmark,
   faImage,
@@ -80,6 +81,7 @@ export const ICONS = {
   trash: faTrash, // 🗑 delete
   image: faImage, // 🖼 photo placeholder / add photo
   camera: faCamera, // 📷 take a photo
+  external: faUpRightFromSquare, //  open external link
 } satisfies Record<string, IconDefinition>;
 
 export type IconName = keyof typeof ICONS;
@@ -102,16 +104,20 @@ export function Icon({
  */
 export function faSvg(
   name: IconName,
-  opts?: { size?: number; className?: string }
+  opts?: { size?: number; className?: string; inline?: boolean }
 ): string {
   const icon = ICONS[name];
   const [w, h, , , path] = icon.icon;
   const d = Array.isArray(path) ? path.join(" ") : path;
   const size = opts?.size ?? 14;
+  // inline: sit next to text (popovers, links) instead of on its own line.
+  const style = opts?.inline
+    ? "display:inline-block;vertical-align:-0.125em"
+    : "display:block";
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" ` +
     `width="${size}" height="${size}" fill="currentColor" ` +
-    `class="${opts?.className ?? ""}" style="display:block" aria-hidden="true">` +
+    `class="${opts?.className ?? ""}" style="${style}" aria-hidden="true">` +
     `<path d="${d}"/></svg>`
   );
 }
