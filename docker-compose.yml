@@ -106,6 +106,10 @@ services:
       # Fixed wiring: uploads live in the webuploads volume (mounted below)
       # and are served same-origin by the Next server at /uploads/<name>.
       UPLOAD_DIR: /app/uploads
+      # Canonical frontend URL — the /share-target route redirects here
+      # instead of trusting the (proxy-mangled) request Host, which used to
+      # bounce shared photos to http://0.0.0.0:3000 in production.
+      PUBLIC_URL: "${PUBLIC_URL:?PUBLIC_URL is required}"
     volumes:
       - webuploads:/app/uploads
     depends_on:

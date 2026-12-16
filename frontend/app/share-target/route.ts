@@ -34,6 +34,20 @@ function sharedFile(form: FormData): File | null {
   return null;
 }
 
+/**
+ * Where redirects land. NEVER derive this from req.url: behind a reverse
+ * proxy the Host header the Next server sees can be the upstream address
+ * (in production that was literally 0.0.0.0:3000), and every share then
+ * bounced the browser to an unreachable origin. PUBLIC_URL — the same
+ * canonical frontend URL the API uses for passkey origin checks — is the
+ * trustworthy source; req.url is only the local-dev fallback.
+ */
+function appOrigin(req: Request): string {
+  const configured = process.env.PUBLIC_URL;
+  if (configured) return configured.replace(/\/+$/, "");
+  return new URL(req.url).origin;
+}
+
 export async function POST(req: Request) {
   try {
     const form = await req.formData();
@@ -41,21 +55,21 @@ export async function POST(req: Request) {
     const ext = file ? EXT_BY_MIME[file.type] : undefined;
     if (!file || !ext || file.size === 0 || file.size > MAX_BYTES) {
       // Nothing usable shared — land on the app without the photo.
-      return NextResponse.redirect(new URL("/", req.url), 303);
+      return NextResponse.redirect(new URL("/", appOrigin(req)), 303);
     }
     const name = `${randomUUID()}.${ext}`;
     await mkdir(UPLOAD_DIR, { recursive: true });
     await writeFile(path.join(UPLOAD_DIR, name), Buffer.from(await file.arrayBuffer()));
     return NextResponse.redirect(
-      new URL(`/?shared_photo=${encodeURIComponent(name)}`, req.url),
+      new URL(`/?shared_photo=${encodeURIComponent(name)}`, appOrigin(req)),
       303
     );
   } catch {
-    return NextResponse.redirect(new URL("/", req.url), 303);
+    return NextResponse.redirect(new URL("/", appOrigin(req)), 303);
   }
 }
 
 /** Direct visit (no shared payload) — just go to the app. */
 export function GET(req: Request) {
-  return NextResponse.redirect(new URL("/", req.url), 303);
+  return NextResponse.redirect(new URL("/", appOrigin(req)), 303);
 }
