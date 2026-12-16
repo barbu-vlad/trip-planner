@@ -29,7 +29,9 @@
             ".webp",
             ".gif",
             "application/pdf",
-            ".pdf"
+            ".pdf",
+            "text/calendar",
+            ".ics"
           ]
         }
       ]

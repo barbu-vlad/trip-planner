@@ -75,9 +75,63 @@ async function photoToDataUrl(url: string): Promise<string> {
   });
 }
 
+/** Parse a shared .ics into a plain-text event list for the assistant.
+ *  Returns "" when nothing usable was found (caller then falls back). */
+function icsToSeedText(raw: string): string {
+  const unfolded = raw.replace(/\r\n[ \t]/g, ""); // RFC 5545 line folding
+  const blocks = unfolded.split(/BEGIN:VEVENT/i).slice(1);
+  const prop = (block: string, key: string) => {
+    const m = block.match(new RegExp(`^${key}[;][^:]*:(.*)$|^${key}:(.*)$`, "mi"));
+    return m ? (m[1] ?? m[2] ?? "").trim() : "";
+  };
+  const fmtDate = (v: string) => {
+    // 20260713 or 20260713T100000[Z]
+    const m = v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/);
+    if (!m) return v;
+    const d = new Date(
+      Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+      Number(m[4] || 0), Number(m[5] || 0)
+    );
+    return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) +
+      (m[4] ? `, ${m[4]}:${m[5]}` : "");
+  };
+  const events = blocks.slice(0, 20).map((b) => {
+    const title = prop(b, "SUMMARY");
+    const start = prop(b, "DTSTART");
+    const end = prop(b, "DTEND");
+    const location = prop(b, "LOCATION");
+    const desc = prop(b, "DESCRIPTION").replace(/\\n/gi, " ").slice(0, 200);
+    if (!title && !start) return "";
+    const when = start ? fmtDate(start) + (end ? ` – ${fmtDate(end)}` : "") : "";
+    return [title, when, location, desc].filter(Boolean).join(" — ");
+  }).filter(Boolean);
+  if (!events.length) return "";
+  return (
+    `Add these events from a shared calendar to the trip — one item per event, ` +
+    `with fitting titles, categories and dates (skip any that duplicate existing items):\n` +
+    events.map((e, i) => `${i + 1}. ${e}`).join("\n")
+  );
+}
+
+/** Extract coordinates from a geo: URI or a Google-Maps q=lat,lng link. */
+function coordsFromLink(url: string): { lat: number; lng: number } | null {
+  const geo = url.match(/^geo:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/i);
+  if (geo) return { lat: Number(geo[1]), lng: Number(geo[2]) };
+  try {
+    const q = new URL(url).searchParams.get("q");
+    const m = q?.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (m) return { lat: Number(m[1]), lng: Number(m[2]) };
+  } catch {
+    /* not a parseable URL */
+  }
+  return null;
+}
+
 type Capture =
   | { kind: "image"; url: string }
+  | { kind: "images"; urls: string[] }
   | { kind: "pdf"; url: string; name?: string }
+  | { kind: "ics"; url: string; name?: string }
   | { kind: "link"; url: string; title?: string }
   | { kind: "text"; text: string };
 
@@ -105,7 +159,10 @@ export function SharedPhotoAssign() {
   useEffect(() => {
     if (!ready || capture || dismissed) return;
     const params = new URLSearchParams(window.location.search);
+    // Read everything BEFORE clearing the params below.
     const name = params.get("shared_photo");
+    const kind = params.get("shared_kind") || "image";
+    const title = params.get("shared_title") || "";
     const link = params.get("shared_link");
     const text = params.get("shared_text");
     if (!name && !link && !text) return;
@@ -119,15 +176,13 @@ export function SharedPhotoAssign() {
       return;
     }
     if (name) {
-      const kind = params.get("shared_kind") === "pdf" ? "pdf" : "image";
-      const url = `/uploads/${encodeURIComponent(name)}`;
-      setCapture(
-        kind === "pdf"
-          ? { kind: "pdf", url, name: params.get("shared_title") || "document.pdf" }
-          : { kind: "image", url }
-      );
+      const urls = name.split(",").filter(Boolean).map((n) => `/uploads/${encodeURIComponent(n)}`);
+      if (kind === "images" && urls.length >= 2) setCapture({ kind: "images", urls });
+      else if (kind === "pdf") setCapture({ kind: "pdf", url: urls[0], name: title || "document.pdf" });
+      else if (kind === "ics") setCapture({ kind: "ics", url: urls[0], name: title || "calendar.ics" });
+      else setCapture({ kind: "image", url: urls[0] });
     } else if (link) {
-      setCapture({ kind: "link", url: link, title: params.get("shared_title") || undefined });
+      setCapture({ kind: "link", url: link, title: title || undefined });
     } else if (text) {
       setCapture({ kind: "text", text });
     }
@@ -224,6 +279,18 @@ export function SharedPhotoAssign() {
     await sendToAssistant(CREATE_TEXT, [image]);
   };
 
+  /** Several photos → assistant, one item per photo where sensible. */
+  const sendImagesToAssistant = async () => {
+    if (capture?.kind !== "images") return;
+    const images = await Promise.all(capture.urls.slice(0, 4).map(photoToDataUrl));
+    await sendToAssistant(
+      `Create trip items from these ${images.length} shared photos — one item per photo ` +
+        `where appropriate, with fitting titles, categories and dates. ` +
+        `Keep each photo on its item.`,
+      images
+    );
+  };
+
   /** PDF → assistant with the file attached (it creates or updates). */
   const sendPdfToAssistant = async () => {
     if (capture?.kind !== "pdf") return;
@@ -231,6 +298,32 @@ export function SharedPhotoAssign() {
     await sendToAssistant(pdfText(capture.name || "document.pdf"), undefined, [
       { name: capture.name || "document.pdf", dataUrl },
     ]);
+  };
+
+  /** .ics → parsed event list (falls back to a note when unparseable). */
+  const sendIcsToAssistant = async () => {
+    if (capture?.kind !== "ics") return;
+    const raw = await (await fetch(capture.url)).text();
+    const parsed = icsToSeedText(raw.slice(0, 200_000));
+    await sendToAssistant(
+      parsed ||
+        `Here is a shared calendar file (${capture.name || "calendar.ics"}) that I could not ` +
+          `read automatically — ask me for its contents if you need them.`
+    );
+  };
+
+  /** Link → coordinates text for geo: pins, digest text otherwise. */
+  const sendLinkToAssistant = async () => {
+    if (capture?.kind !== "link") return;
+    const coords = coordsFromLink(capture.url);
+    if (coords) {
+      await sendToAssistant(
+        `Add this shared location to the trip: coordinates ${coords.lat}, ${coords.lng}. ` +
+          `Propose an activity or stop here — create one, or update an existing item if it matches.`
+      );
+      return;
+    }
+    await sendToAssistant(linkText(capture.title, capture.url));
   };
 
   const assign = async (c: Candidate) => {
@@ -258,11 +351,25 @@ export function SharedPhotoAssign() {
       ? "Add to your trip"
       : isImage
         ? "Which item is this photo of?"
-        : capture.kind === "pdf"
-          ? "Add this document"
-          : capture.kind === "link"
-            ? "Add this link"
-            : "Add this note";
+        : capture.kind === "images"
+          ? `Add these ${capture.urls.length} photos`
+          : capture.kind === "pdf"
+            ? "Add this document"
+            : capture.kind === "ics"
+              ? "Add this calendar"
+              : capture.kind === "link"
+                ? "Add this link"
+                : "Add this note";
+
+  /** One tap for the assistant path, dispatched by capture kind. */
+  const onAssistantTap = () => {
+    if (capture.kind === "pdf") return sendPdfToAssistant();
+    if (capture.kind === "ics") return sendIcsToAssistant();
+    if (capture.kind === "images") return sendImagesToAssistant();
+    if (capture.kind === "link") return sendLinkToAssistant();
+    if (capture.kind === "text") return sendToAssistant(capture.text);
+    return Promise.resolve();
+  };
 
   return (
     <div
@@ -277,9 +384,20 @@ export function SharedPhotoAssign() {
       >
         {/* Header — a preview of the shared content + what's being asked. */}
         <div className="flex items-center gap-3 border-b border-foreground/10 px-5 py-4">
-          {isImage ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={capture.url} alt="Shared photo" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
+          {isImage || capture.kind === "images" ? (
+            <span className="relative shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={capture.kind === "images" ? capture.urls[0] : capture.url}
+                alt="Shared photo"
+                className="h-12 w-12 shrink-0 rounded-xl object-cover"
+              />
+              {capture.kind === "images" && capture.urls.length > 1 && (
+                <span className="absolute -bottom-1 -right-1 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-bold text-accent-foreground">
+                  +{capture.urls.length - 1}
+                </span>
+              )}
+            </span>
           ) : (
             <span
               className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent/12 text-accent"
@@ -287,6 +405,8 @@ export function SharedPhotoAssign() {
             >
               {capture.kind === "pdf" ? (
                 <span className="text-[10px] font-bold tracking-wide">PDF</span>
+              ) : capture.kind === "ics" ? (
+                <Icon name="calendar" />
               ) : capture.kind === "link" ? (
                 <Icon name="external" />
               ) : (
@@ -305,9 +425,13 @@ export function SharedPhotoAssign() {
                     ? capture.text
                     : capture.kind === "pdf"
                       ? capture.name || "Shared document"
-                      : slug
-                        ? editorTrips.find((t) => t.slug === slug)?.title
-                        : "Pick a trip first"}
+                      : capture.kind === "ics"
+                        ? capture.name || "Shared calendar"
+                        : capture.kind === "images"
+                          ? `${capture.urls.length} photos`
+                          : slug
+                            ? editorTrips.find((t) => t.slug === slug)?.title
+                            : "Pick a trip first"}
             </div>
           </div>
           {!done && (
@@ -360,9 +484,10 @@ export function SharedPhotoAssign() {
             </div>
           )}
 
-          {/* Step 2a: PDF / link / text → one-tap hand-off to the assistant.
-              It sees the trip's items, so it proposes an update when the
-              content matches something existing and a create otherwise. */}
+          {/* Step 2a: multi-photos / PDF / calendar / link / text → one-tap
+              hand-off to the assistant. It sees the trip's items, so it
+              proposes an update when the content matches something existing
+              and a create otherwise. */}
           {slug && !isImage && !loadingItems && (
             <div className="space-y-1.5">
               <button
@@ -378,13 +503,7 @@ export function SharedPhotoAssign() {
               <button
                 type="button"
                 disabled={savingKey !== null}
-                onClick={() =>
-                  void (capture.kind === "pdf"
-                    ? sendPdfToAssistant()
-                    : capture.kind === "link"
-                      ? sendToAssistant(linkText(capture.title, capture.url))
-                      : sendToAssistant(capture.text))
-                }
+                onClick={() => void onAssistantTap().catch(() => setError("Could not prepare the shared content — try again"))}
                 className="flex w-full items-center gap-2.5 rounded-xl border border-accent/30 bg-accent/8 px-3 py-3 text-left transition hover:bg-accent/12 disabled:opacity-60"
               >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
@@ -393,8 +512,11 @@ export function SharedPhotoAssign() {
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium">Add with the assistant</span>
                   <span className="block text-xs text-muted">
-                    It creates a new item — or updates an existing one if this
-                    matches something in the trip
+                    {capture.kind === "images"
+                      ? "It suggests an item per photo — keep or edit each proposal"
+                      : capture.kind === "ics"
+                        ? "It reads the events and proposes an item for each"
+                        : "It creates a new item — or updates an existing one if this matches something in the trip"}
                   </span>
                 </span>
                 {savingKey === "assistant" && (

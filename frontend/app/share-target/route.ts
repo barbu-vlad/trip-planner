@@ -10,8 +10,9 @@ import path from "node:path";
  * query params, where the capture dialog lets the user assign or forward it
  * to the booking assistant. No copy-pasting anywhere.
  *
- *   photo/pdf file  → stored under /uploads, ?shared_photo=<name>&shared_kind=…
- *   link            → ?shared_link=<url>&shared_title=<title>
+ *   photo(s)        → stored under /uploads, ?shared_photo=<name[,name…]>&shared_kind=…
+ *   pdf / ics file  → stored under /uploads, same params, kind=pdf|ics
+ *   link (incl. geo: pins) → ?shared_link=<url>&shared_title=<title>
  *   plain text      → ?shared_text=<text>
  */
 
@@ -25,18 +26,18 @@ const EXT_BY_MIME: Record<string, string> = {
   "image/webp": "webp",
   "image/gif": "gif",
   "application/pdf": "pdf",
+  "text/calendar": "ics",
 };
 
-/** Browsers name the shared file differently (file / media / images / photo). */
-function sharedFile(form: FormData): File | null {
+/** Collect EVERY shared file (share sheets often send several photos at
+ *  once). Browsers name the field differently (file / media / images /
+ *  photo), and one key can carry multiple entries. */
+function sharedFiles(form: FormData): File[] {
+  const out: File[] = [];
   for (const key of ["file", "media", "images", "photo"]) {
-    const single = form.get(key);
-    if (single instanceof File) return single;
-    const all = form.getAll(key);
-    const found = all.find((v): v is File => v instanceof File);
-    if (found) return found;
+    for (const v of form.getAll(key)) if (v instanceof File) out.push(v);
   }
-  return null;
+  return out;
 }
 
 /**
@@ -56,31 +57,45 @@ function appOrigin(req: Request): string {
 export async function POST(req: Request) {
   try {
     const form = await req.formData();
-    const file = sharedFile(form);
+    const files = sharedFiles(form);
+    const usable = files.filter(
+      (f) => EXT_BY_MIME[f.type] && f.size > 0 && f.size <= MAX_BYTES
+    );
 
-    // 1) A file was shared (photo or PDF) — store it and hand back its name.
-    if (file) {
-      const ext = EXT_BY_MIME[file.type];
-      if (ext && file.size > 0 && file.size <= MAX_BYTES) {
+    // 1) Files were shared. Several photos → "images" (the assistant builds
+    //    items from them, up to its 4-image budget); a single file keeps its
+    //    own kind. Unusable files are skipped — a share that carried both a
+    //    photo and a link still lands with whatever we can use.
+    if (usable.length > 0) {
+      await mkdir(UPLOAD_DIR, { recursive: true });
+      const stored: { name: string; ext: string }[] = [];
+      for (const f of usable) {
+        const ext = EXT_BY_MIME[f.type];
         const name = `${randomUUID()}.${ext}`;
-        await mkdir(UPLOAD_DIR, { recursive: true });
-        await writeFile(path.join(UPLOAD_DIR, name), Buffer.from(await file.arrayBuffer()));
-        const kind = ext === "pdf" ? "pdf" : "image";
-        return NextResponse.redirect(
-          new URL(
-            `/?shared_photo=${encodeURIComponent(name)}&shared_kind=${kind}`,
-            appOrigin(req)
-          ),
-          303
-        );
+        await writeFile(path.join(UPLOAD_DIR, name), Buffer.from(await f.arrayBuffer()));
+        stored.push({ name, ext });
       }
-      // Unusable file (bad type / oversize) — fall through to link/text so a
-      // share that carried both still lands with whatever we can use.
+      const imageNames = stored.filter((s) => s.ext !== "pdf" && s.ext !== "ics");
+      let kind: string;
+      let names: string[];
+      if (imageNames.length >= 2) {
+        kind = "images";
+        names = imageNames.map((s) => s.name);
+      } else {
+        const first = stored[0];
+        kind = first.ext === "pdf" ? "pdf" : first.ext === "ics" ? "ics" : "image";
+        names = [first.name];
+      }
+      const qs = new URLSearchParams({
+        shared_photo: names.map(encodeURIComponent).join(","),
+        shared_kind: kind,
+      });
+      return NextResponse.redirect(new URL(`/?${qs}`, appOrigin(req)), 303);
     }
 
-    // 2) A link was shared (maps, booking sites, articles…).
+    // 2) A link was shared (maps, booking sites, articles, geo: pins…).
     const rawUrl = String(form.get("url") || form.get("link") || "").trim();
-    if (rawUrl && /^https?:\/\//i.test(rawUrl)) {
+    if (rawUrl && /^(https?:|geo:)/i.test(rawUrl)) {
       const title = String(form.get("title") || "").trim().slice(0, 200);
       const qs = new URLSearchParams({ shared_link: rawUrl });
       if (title) qs.set("shared_title", title);
