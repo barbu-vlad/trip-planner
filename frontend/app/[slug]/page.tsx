@@ -10,6 +10,10 @@ import { TimelineAccordion } from "@/components/TimelineAccordion";
 import EditLink from "@/components/EditLink";
 import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
+import { StatusFilterChips } from "@/components/StatusFilterChips";
+import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
+import { api } from "@/lib/api";
+import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import Reveal from "@/components/Reveal";
 import { fmtDate, money, tripDateLabel } from "@/lib/types";
 import type { Accommodation, Activity, Flight, Transport } from "@/lib/types";
@@ -36,20 +40,6 @@ type TimelineEvent = {
    *  arrives at this event. */
   wpKey?: string;
 };
-
-/** Workflow state filter shared by the itinerary and the map. */
-type StatusFilter = "all" | "confirmed" | "draft";
-
-/** Small amber chip shown on timeline cards whose item is still a draft. */
-function DraftChip({ status }: { status?: string | null }) {
-  return status === "draft" ? (
-    <Chip size="sm" color="warning" variant="soft">
-      Draft
-    </Chip>
-  ) : null;
-}
-
-
 
 const NIGHT_LABEL = (n: number | null) =>
   `${n ?? 0} night${Number(n) === 1 ? "" : "s"}`;
@@ -95,8 +85,8 @@ export default function ItineraryPage() {
   const editable = canEdit(slug);
   // Event kinds currently hidden by the type filter (empty = show all).
   const [hiddenTypes, setHiddenTypes] = useState<Set<EventType>>(new Set());
-  // Draft/confirmed filter — "all" shows everything.
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  // Draft/confirmed filter — global store, shared with the map & costs page.
+  const statusFilter = useStatusFilter();
   const toggleType = (kind: EventType) =>
     setHiddenTypes((prev) => {
       const next = new Set(prev);
@@ -107,6 +97,21 @@ export default function ItineraryPage() {
   // Deep link into the costs editor for one item: /<slug>/costs?edit=<kind>:<id>.
   const editHref = (kind: string, id: number) =>
     editable ? `/${slug}/costs?edit=${kind}:${id}` : undefined;
+
+  // Quick draft/confirmed switch from the status chip on any card.
+  const changeStatus = async (
+    kind: "accommodations" | "flights" | "activities" | "transports",
+    id: number,
+    status: PlanStatus
+  ) => {
+    try {
+      await api.update(`/trips/${slug}/${kind}`, id, { plan_status: status });
+      refresh();
+    } catch {
+      /* keep the previous state; the chip re-renders from the data */
+    }
+  };
+
 
   // Road distance / driving time between consecutive stops (shared OSRM
   // routing with the map page; empty until loaded or if OSRM is unreachable).
@@ -219,15 +224,33 @@ export default function ItineraryPage() {
       order: isDeparture && !isArrival ? 4 : 0,
       kind: "flight",
       status: f.plan_status,
-      node: <FlightCard flight={f} editHref={editHref("flights", f.id)} />,
+      node: (
+        <FlightCard
+          flight={f}
+          editHref={editHref("flights", f.id)}
+          onStatusChange={editable ? (st) => changeStatus("flights", f.id, st) : undefined}
+        />
+      ),
     });
   }
 
   for (const a of accommodations) {
     if (a.check_out)
-      events.push({ date: a.check_out, order: 1, kind: "checkout", status: a.plan_status, wpKey: `checkout-${a.id}`, node: <CheckOutCard stay={a} editHref={editHref("accommodations", a.id)} /> });
+      events.push({ date: a.check_out, order: 1, kind: "checkout", status: a.plan_status, wpKey: `checkout-${a.id}`, node: (
+        <CheckOutCard
+          stay={a}
+          editHref={editHref("accommodations", a.id)}
+          onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, st) : undefined}
+        />
+      ) });
     if (a.check_in)
-      events.push({ date: a.check_in, order: 3, kind: "checkin", status: a.plan_status, wpKey: `checkin-${a.id}`, node: <CheckInCard stay={a} editHref={editHref("accommodations", a.id)} /> });
+      events.push({ date: a.check_in, order: 3, kind: "checkin", status: a.plan_status, wpKey: `checkin-${a.id}`, node: (
+        <CheckInCard
+          stay={a}
+          editHref={editHref("accommodations", a.id)}
+          onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, st) : undefined}
+        />
+      ) });
   }
 
   for (const act of activities) {
@@ -237,7 +260,14 @@ export default function ItineraryPage() {
       kind: "activity",
       status: act.plan_status,
       wpKey: `activity-${act.id}`,
-      node: <ActivityCard activity={act} stay={stayOn(act.activity_date)} editHref={editHref("activities", act.id)} />,
+      node: (
+        <ActivityCard
+          activity={act}
+          stay={stayOn(act.activity_date)}
+          editHref={editHref("activities", act.id)}
+          onStatusChange={editable ? (st) => changeStatus("activities", act.id, st) : undefined}
+        />
+      ),
     });
   }
 
@@ -248,7 +278,13 @@ export default function ItineraryPage() {
       kind: "transport",
       status: t.plan_status,
       wpKey: `transport-${t.id}`,
-      node: <TransportCard transport={t} editHref={editHref("transports", t.id)} />,
+      node: (
+        <TransportCard
+          transport={t}
+          editHref={editHref("transports", t.id)}
+          onStatusChange={editable ? (st) => changeStatus("transports", t.id, st) : undefined}
+        />
+      ),
     });
   }
 
@@ -263,7 +299,7 @@ export default function ItineraryPage() {
   const visibleEvents = events.filter(
     (ev) =>
       !hiddenTypes.has(ev.kind) &&
-      (statusFilter === "all" || (ev.status ?? "confirmed") === statusFilter)
+      passesStatusFilter(ev.status, statusFilter)
   );
 
   // Group events into per-day sections: each day renders as one block with a
@@ -448,25 +484,9 @@ export default function ItineraryPage() {
         </div>
       </Reveal>
 
-      {/* ---------- Status filter (draft / confirmed) ---------- */}
+      {/* ---------- Status filter (draft / confirmed) — global store ---------- */}
       <Reveal>
-        <div
-          role="group"
-          aria-label="Filter timeline by status"
-          className="-mt-4 flex flex-wrap items-center gap-1.5"
-        >
-          {(["all", "confirmed", "draft"] as StatusFilter[]).map((sf) => (
-            <button
-              key={sf}
-              type="button"
-              onClick={() => setStatusFilter(sf)}
-              aria-pressed={statusFilter === sf}
-              className={filterChipCls(statusFilter === sf)}
-            >
-              {sf === "all" ? "All items" : sf === "confirmed" ? "Confirmed" : "Drafts"}
-            </button>
-          ))}
-        </div>
+        <StatusFilterChips className="-mt-4" />
       </Reveal>
 
       {/* ---------- Timeline ----------
@@ -575,7 +595,7 @@ function FlightStatusChip({ flight: f }: { flight: Flight }) {
   );
 }
 
-function FlightCard({ flight: f, editHref }: { flight: Flight; editHref?: string }) {
+function FlightCard({ flight: f, editHref, onStatusChange }: { flight: Flight; editHref?: string; onStatusChange?: (s: PlanStatus) => void }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   // Seed data uses "-" as a "time not booked yet" placeholder.
@@ -609,7 +629,7 @@ function FlightCard({ flight: f, editHref }: { flight: Flight; editHref?: string
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-display text-base font-semibold">{f.code}</span>
         <span className="flex items-center gap-1.5">
-          <DraftChip status={f.plan_status} />
+          <StatusSelect status={f.plan_status} onChange={onStatusChange} ariaLabel="Flight status" />
           <FlightStatusChip flight={f} />
           <Chip size="sm" color="accent" variant="soft">
             {f.airline}
@@ -672,7 +692,7 @@ function FlightCard({ flight: f, editHref }: { flight: Flight; editHref?: string
   );
 }
 
-function CheckOutCard({ stay: a, editHref }: { stay: Accommodation; editHref?: string }) {
+function CheckOutCard({ stay: a, editHref, onStatusChange }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
@@ -686,7 +706,7 @@ function CheckOutCard({ stay: a, editHref }: { stay: Accommodation; editHref?: s
           <Chip size="sm" variant="soft">
             moving day
           </Chip>
-          <DraftChip status={a.plan_status} />
+          <StatusSelect status={a.plan_status} onChange={onStatusChange} ariaLabel="Stay status" />
         </>
       }
       image={a.image_url}
@@ -700,7 +720,7 @@ function CheckOutCard({ stay: a, editHref }: { stay: Accommodation; editHref?: s
   );
 }
 
-function CheckInCard({ stay: a, editHref }: { stay: Accommodation; editHref?: string }) {
+function CheckInCard({ stay: a, editHref, onStatusChange }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
@@ -714,7 +734,7 @@ function CheckInCard({ stay: a, editHref }: { stay: Accommodation; editHref?: st
           <Chip size="sm" variant="soft">
             {NIGHT_LABEL(a.nights)}
           </Chip>
-          <DraftChip status={a.plan_status} />
+          <StatusSelect status={a.plan_status} onChange={onStatusChange} ariaLabel="Stay status" />
         </>
       }
       image={a.image_url}
@@ -743,10 +763,12 @@ function ActivityCard({
   activity: act,
   stay,
   editHref,
+  onStatusChange,
 }: {
   activity: Activity;
   stay: Accommodation | null;
   editHref?: string;
+  onStatusChange?: (s: PlanStatus) => void;
 }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
@@ -757,7 +779,7 @@ function ActivityCard({
         label: act.category || "activity",
       }}
       title={act.title}
-      chips={<DraftChip status={act.plan_status} />}
+      chips={<StatusSelect status={act.plan_status} onChange={onStatusChange} ariaLabel="Activity status" />}
       editHref={editHref}
       image={act.image_url}
       imageCredit={
@@ -802,7 +824,7 @@ const TRANSPORT_ICONS: Record<string, IconName> = {
   bus: "bus",
 };
 
-function TransportCard({ transport: t, editHref }: { transport: Transport; editHref?: string }) {
+function TransportCard({ transport: t, editHref, onStatusChange }: { transport: Transport; editHref?: string; onStatusChange?: (s: PlanStatus) => void }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   const assigned = (t.assignments ?? [])
@@ -821,7 +843,7 @@ function TransportCard({ transport: t, editHref }: { transport: Transport; editH
           <Chip size="sm" variant="soft">
             {money(t.cost_ron, cur)}
           </Chip>
-          <DraftChip status={t.plan_status} />
+          <StatusSelect status={t.plan_status} onChange={onStatusChange} ariaLabel="Transport status" />
         </>
       }
       image={t.image_url}

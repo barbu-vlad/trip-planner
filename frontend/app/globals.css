@@ -492,6 +492,15 @@ body {
   font-weight: 700;
 }
 
+/* Draft items on the map: amber halo so draft/confirmed is visible at a
+   glance (the popup also carries a status select for editors). */
+.trip-marker-draft {
+  border-color: #fbbf24;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, #f59e0b 55%, transparent),
+    0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
 /* Subtle styled scrollbar for the app shell */
 ::-webkit-scrollbar {
   width: 10px;

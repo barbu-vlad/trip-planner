@@ -6,6 +6,9 @@ import "leaflet/dist/leaflet.css";
 import { Card } from "@heroui/react";
 import { Skeleton } from "@/components/Skeleton";
 import { useTripData } from "../lib/useTripData";
+import { api } from "@/lib/api";
+import { StatusFilterChips } from "./StatusFilterChips";
+import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import { fmtDate, money, tripDateLabel } from "../lib/types";
 import { useTrip } from "../lib/trip";
 import { useAuth } from "../lib/auth";
@@ -81,7 +84,7 @@ const navLinks = (leg: LegInfo) => {
 };
 
 export default function TripMap() {
-  const { accommodations, transports, activities, loading } = useTripData();
+  const { accommodations, transports, activities, loading, refresh } = useTripData();
   const { trip, slug } = useTrip();
   const { canEdit } = useAuth();
   /** Only trip editors get the "add activity" affordances on the map. */
@@ -105,6 +108,9 @@ export default function TripMap() {
       lng: number;
       /** Draft/confirmed workflow state of the underlying item. */
       status?: string | null;
+      /** Underlying item (for the popup status select) — undefined = airport. */
+      entity?: "accommodations" | "activities" | "transports";
+      id?: number;
     }[]
   >([]);
   const [legs, setLegs] = useState<LegInfo[]>([]);
@@ -112,11 +118,10 @@ export default function TripMap() {
   const [activeLeg, setActiveLeg] = useState<number | null>(null);
   /** Selected day filter: null = show all days. */
   const [dayFilter, setDayFilter] = useState<string | null>(null);
-  /** Draft/confirmed marker filter — mirrors the itinerary page filter. */
-  const [statusFilter, setStatusFilter] = useState<"all" | "confirmed" | "draft">("all");
-  /** True when an item's workflow state passes the current status filter. */
+  /** Draft/confirmed filter — global store shared with itinerary & costs. */
+  const statusFilter = useStatusFilter();
   const statusOk = useCallback(
-    (st?: string | null) => statusFilter === "all" || (st ?? "confirmed") === statusFilter,
+    (st?: string | null) => passesStatusFilter(st, statusFilter),
     [statusFilter]
   );
 
@@ -196,6 +201,49 @@ export default function TripMap() {
   useEffect(() => {
     editableRef.current = editable;
   }, [editable]);
+
+  /**
+   * Wire a marker popup's status select: draft ⇄ confirmed through the normal
+   * CRUD API. The local marker registry + the marker's ring update instantly
+   * (so the global status filter reacts without a remap); a failed request
+   * rolls everything back.
+   */
+  const wirePopupStatus = useCallback(
+    (marker: L.Marker, entity: "accommodations" | "activities" | "transports", id: number) => {
+      marker.on("popupopen", () => {
+        const sel = marker
+          .getPopup()
+          ?.getElement()
+          ?.querySelector<HTMLSelectElement>("select[data-plan-status]");
+        if (!sel) return;
+        // Assignment (not addEventListener) — popupopen fires every time.
+        sel.onchange = async () => {
+          const next = sel.value as "draft" | "confirmed";
+          const entry = markerDaysRef.current.find((m) => m.entity === entity && m.id === id);
+          const prev = entry?.status ?? "confirmed";
+          if (next === prev) return;
+          const paint = (v: string) => {
+            sel.style.color = v === "draft" ? "#b45309" : "#047857";
+            marker
+              .getElement()
+              ?.querySelector(".trip-marker")
+              ?.classList.toggle("trip-marker-draft", v === "draft");
+          };
+          if (entry) entry.status = next;
+          paint(next);
+          try {
+            await api.update(`/trips/${slug}/${entity}`, id, { plan_status: next });
+            refresh();
+          } catch {
+            if (entry) entry.status = prev;
+            sel.value = prev;
+            paint(prev);
+          }
+        };
+      });
+    },
+    [slug, refresh]
+  );
 
   // Debounced geocoding via Nominatim (OpenStreetMap — the same data source
   // as the map tiles; keyless and CORS-enabled).
@@ -390,9 +438,10 @@ export default function TripMap() {
       const multi = numbers.length > 1;
       // "1·5" needs a wider pill than the single-number circle.
       const width = multi ? Math.min(20 + numbers.length * 14, 60) : 30;
+      const groupStatus = stays[g.indices[0]].plan_status;
       const icon = L.divIcon({
         className: "",
-        html: `<div class="trip-marker" style="background:#0B57D0;width:${width}px${
+        html: `<div class="${markerClass(groupStatus)}" style="background:#0B57D0;width:${width}px${
           multi ? ";font-size:12px" : ""
         }">${numbers.join("·")}</div>`,
         iconSize: [width, 30],
@@ -410,8 +459,11 @@ export default function TripMap() {
           `;
         })
         .join("<hr>");
+      const firstStay = stays[g.indices[0]];
       const stayMarker = L.marker([g.lat, g.lng], { icon }).addTo(map);
-      stayMarker.bindPopup(popup);
+      stayMarker.bindPopup(
+        popup + statusSelectHtml("accommodations", firstStay.id, firstStay.plan_status, editableRef.current)
+      );
       // A stay marker belongs to EVERY day of the stay, arrival through
       // departure day inclusive — not just check-in/check-out: on a middle
       // night the day's route can still end at this stay (its next waypoint
@@ -440,8 +492,11 @@ export default function TripMap() {
         days: stayDays,
         lat: g.lat,
         lng: g.lng,
-        status: stays[g.indices[0]].plan_status,
+        status: groupStatus,
+        entity: "accommodations",
+        id: firstStay.id,
       });
+      wirePopupStatus(stayMarker, "accommodations", firstStay.id);
       bounds.extend([g.lat, g.lng]);
     }
 
@@ -449,7 +504,7 @@ export default function TripMap() {
       if (act.lat == null || act.lng == null) continue;
       const icon = L.divIcon({
         className: "",
-        html: `<div class="trip-marker" style="background:#b45309">${faSvg("star", {
+        html: `<div class="${markerClass(act.plan_status)}" style="background:#b45309">${faSvg("star", {
           size: 12,
         })}</div>`,
         iconSize: [30, 30],
@@ -461,7 +516,7 @@ export default function TripMap() {
           fmtDate(act.activity_date) !== "—"
             ? "<br>" + fmtDate(act.activity_date)
             : ""
-        }`
+        }${statusSelectHtml("activities", act.id, act.plan_status, editableRef.current)}`
       );
       markerDaysRef.current.push({
         marker: actMarker,
@@ -469,7 +524,10 @@ export default function TripMap() {
         lat: act.lat,
         lng: act.lng,
         status: act.plan_status,
+        entity: "activities",
+        id: act.id,
       });
+      wirePopupStatus(actMarker, "activities", act.id);
       bounds.extend([act.lat, act.lng]);
     }
 
@@ -477,7 +535,7 @@ export default function TripMap() {
       if (t.lat == null || t.lng == null) continue;
       const icon = L.divIcon({
         className: "",
-        html: `<div class="trip-marker" style="background:#0e7490">${faSvg("car", {
+        html: `<div class="${markerClass(t.plan_status)}" style="background:#0e7490">${faSvg("car", {
           size: 12,
         })}</div>`,
         iconSize: [30, 30],
@@ -489,7 +547,7 @@ export default function TripMap() {
           fmtDate(t.transport_date) !== "—"
             ? "<br>" + fmtDate(t.transport_date)
             : ""
-        }`
+        }${statusSelectHtml("transports", t.id, t.plan_status, editableRef.current)}`
       );
       markerDaysRef.current.push({
         marker: trMarker,
@@ -497,7 +555,10 @@ export default function TripMap() {
         lat: t.lat,
         lng: t.lng,
         status: t.plan_status,
+        entity: "transports",
+        id: t.id,
       });
+      wirePopupStatus(trMarker, "transports", t.id);
       bounds.extend([t.lat, t.lng]);
     }
 
@@ -528,7 +589,7 @@ export default function TripMap() {
     if (!map) return;
     for (const { marker, days, lat, lng, status } of markerDaysRef.current) {
       let show =
-        (statusFilter === "all" || (status ?? "confirmed") === statusFilter) &&
+        passesStatusFilter(status, statusFilter) &&
         (!dayFilter || days.has(dayFilter));
       if (!show && dayFilter)
         show = visibleLegs.some(
@@ -995,25 +1056,8 @@ export default function TripMap() {
         </div>
       )}
 
-      {/* Status filter: show only confirmed or only draft items (same
-          states as the itinerary page filter). */}
-      <div
-        role="group"
-        aria-label="Filter map by status"
-        className="-mt-3 flex flex-wrap items-center gap-1.5"
-      >
-        {(["all", "confirmed", "draft"] as const).map((sf) => (
-          <button
-            key={sf}
-            type="button"
-            onClick={() => setStatusFilter(sf)}
-            aria-pressed={statusFilter === sf}
-            className={chipCls(statusFilter === sf)}
-          >
-            {sf === "all" ? "All items" : sf === "confirmed" ? "Confirmed" : "Drafts"}
-          </button>
-        ))}
-      </div>
+      {/* Status filter — global store, same selection as itinerary & costs. */}
+      <StatusFilterChips className="-mt-3" />
 
       <Reveal>
         <Card className="overflow-visible p-0">
@@ -1311,6 +1355,26 @@ export default function TripMap() {
     </div>
   );
 }
+
+/** Draft items get an amber ring so the status is visible at a glance. */
+const markerClass = (status?: string | null) =>
+  `trip-marker${status === "draft" ? " trip-marker-draft" : ""}`;
+
+/** Status select embedded in a marker popup (editors only). */
+const statusSelectHtml = (
+  entity: string,
+  id: number,
+  status: string | null | undefined,
+  editable: boolean
+) =>
+  editable
+    ? `<div style="margin-top:6px"><select data-plan-status="${entity}:${id}" aria-label="Item status" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;border-radius:9999px;padding:2px 18px 2px 8px;border:1px solid rgba(0,0,0,.18);cursor:pointer;background:#fff;color:${
+        status === "draft" ? "#b45309" : "#047857"
+      }">
+        <option value="draft"${status === "draft" ? " selected" : ""}>Draft</option>
+        <option value="confirmed"${status !== "draft" ? " selected" : ""}>Confirmed</option>
+      </select></div>`
+    : "";
 
 /** Escape a string for safe interpolation into Leaflet popup HTML. */
 function escapeHtml(s: string): string {

@@ -30,8 +30,11 @@ interface TripState {
 
 const TripContext = createContext<TripState | null>(null);
 
-/** First path segment, unless it belongs to a fixed route (/admin, /audit). */
-const RESERVED_SEGMENTS = new Set(["admin", "audit"]);
+/** First path segment, unless it belongs to a fixed route. "share" is the
+ *  public read-only trip view — without reserving it, the shell treated every
+ *  /share/<token> as a trip slug and the trip navigation replaced the shared
+ *  view with links to /share/itinerary & friends. */
+const RESERVED_SEGMENTS = new Set(["admin", "audit", "share"]);
 
 function slugFromPath(pathname: string): string | null {
   const seg = pathname.split("/").filter(Boolean)[0];

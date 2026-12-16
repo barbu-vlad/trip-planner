@@ -19,6 +19,9 @@ import type { Accommodation, Activity, Flight, Transport, ItemAssignment, ItemPa
 import { useRates, convert } from "@/lib/rates";
 import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
+import { StatusFilterChips } from "@/components/StatusFilterChips";
+import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
+import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import dynamic from "next/dynamic";
 
 const MapPicker = dynamic(() => import("@/components/MapPicker"), {
@@ -66,16 +69,23 @@ export default function CostsPage() {
     deleteState.open();
   };
 
-  // Draft → confirmed by hand (the payer flow confirms automatically).
-  const confirmItem = async (k: Kind, id: number, label: string) => {
+  // Draft ⇄ confirmed by hand (the payer flow confirms automatically).
+  const changeStatus = async (k: Kind, id: number, label: string, status: PlanStatus) => {
     try {
-      await api.update(`/trips/${slug}/${k}`, id, { plan_status: "confirmed" });
+      await api.update(`/trips/${slug}/${k}`, id, { plan_status: status });
       refresh();
-      toast(`"${label}" confirmed`, { variant: "success" });
+      toast(`"${label}" ${status}`, { variant: "success" });
     } catch (e) {
-      toast(e instanceof Error ? e.message : "Could not confirm", { variant: "danger" });
+      toast(e instanceof Error ? e.message : "Could not change status", { variant: "danger" });
     }
   };
+
+  // Global draft/confirmed filter — shared with the itinerary and the map.
+  const statusFilter = useStatusFilter();
+  const visAccommodations = accommodations.filter((a) => passesStatusFilter(a.plan_status, statusFilter));
+  const visFlights = flights.filter((f) => passesStatusFilter(f.plan_status, statusFilter));
+  const visTransports = transports.filter((t) => passesStatusFilter(t.plan_status, statusFilter));
+  const visActivities = activities.filter((a) => passesStatusFilter(a.plan_status, statusFilter));
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
@@ -299,6 +309,9 @@ export default function CostsPage() {
         )}
       </div>
 
+      {/* Global status filter (same selection as itinerary & map) */}
+      <StatusFilterChips />
+
       {/* Summary */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <SummaryCard icon={<Icon name="bed" />} label="Stays" value={fmt(totals.acc)} />
@@ -422,11 +435,11 @@ export default function CostsPage() {
         canEdit={editable}
         title="Accommodations"
         icon={<Icon name="bed" />}
-        count={accommodations.length}
+        count={visAccommodations.length}
         total={fmt(totals.acc)}
         onAdd={() => openAdd("accommodations")}
       >
-        {accommodations.map((a, i) => (
+        {visAccommodations.map((a, i) => (
           <Reveal key={a.id} delay={i * 40} className="mb-3 break-inside-avoid">
             <ItemCard
               title={a.name}
@@ -435,7 +448,7 @@ export default function CostsPage() {
               meta={`${fmtDate(a.check_in)} → ${fmtDate(a.check_out)}`}
               badge={`${a.nights} ${a.nights === 1 ? "night" : "nights"}`}
               planStatus={a.plan_status}
-              onConfirm={editable && a.plan_status === "draft" ? () => confirmItem("accommodations", a.id, a.name) : false}
+              onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, a.name, st) : undefined}
               cost={fmt(a.cost_ron)}
               perPerson={ppLabel(a.cost_ron, a.assignments, participants, cur)}
               info={assignmentLine(a.assignments, "bed", cur)}
@@ -454,11 +467,11 @@ export default function CostsPage() {
         canEdit={editable}
         title="Flights"
         icon={<Icon name="plane" />}
-        count={flights.length}
+        count={visFlights.length}
         total={fmt(totals.fl)}
         onAdd={() => openAdd("flights")}
       >
-        {flights.map((f, i) => (
+        {visFlights.map((f, i) => (
           <Reveal key={f.id} delay={i * 40} className="mb-3 break-inside-avoid">
             <ItemCard
               title={`${f.code} · ${f.airline}`}
@@ -467,7 +480,7 @@ export default function CostsPage() {
               meta={f.route}
               badge={fmtDate(f.flight_date)}
               planStatus={f.plan_status}
-              onConfirm={editable && f.plan_status === "draft" ? () => confirmItem("flights", f.id, `${f.code} ${f.airline}`.trim()) : false}
+              onStatusChange={editable ? (st) => changeStatus("flights", f.id, `${f.code} ${f.airline}`.trim(), st) : undefined}
               cost={fmt(f.cost_ron)}
               perPerson={ppLabel(f.cost_ron, f.assignments, participants, cur)}
               info={assignmentLine(f.assignments, "plane", cur)}
@@ -486,11 +499,11 @@ export default function CostsPage() {
         canEdit={editable}
         title="Transports"
         icon={<Icon name="car" />}
-        count={transports.length}
+        count={visTransports.length}
         total={fmt(totals.tr)}
         onAdd={() => openAdd("transports")}
       >
-        {transports.map((t, i) => (
+        {visTransports.map((t, i) => (
           <Reveal key={t.id} delay={i * 40} className="mb-3 break-inside-avoid">
             <ItemCard
               title={t.title}
@@ -499,7 +512,7 @@ export default function CostsPage() {
               meta={fmtDate(t.transport_date)}
               badge={t.category}
               planStatus={t.plan_status}
-              onConfirm={editable && t.plan_status === "draft" ? () => confirmItem("transports", t.id, t.title) : false}
+              onStatusChange={editable ? (st) => changeStatus("transports", t.id, t.title, st) : undefined}
               cost={fmt(t.cost_ron)}
               perPerson={ppLabel(t.cost_ron, t.assignments, participants, cur)}
               info={assignmentLine(t.assignments, "car", cur)}
@@ -518,11 +531,11 @@ export default function CostsPage() {
         canEdit={editable}
         title="Activities & extras"
         icon={<Icon name="pin" />}
-        count={activities.length}
+        count={visActivities.length}
         total={fmt(totals.act)}
         onAdd={() => openAdd("activities")}
       >
-        {activities.map((a, i) => (
+        {visActivities.map((a, i) => (
           <Reveal key={a.id} delay={i * 40} className="mb-3 break-inside-avoid">
             <ItemCard
               title={a.title}
@@ -531,7 +544,7 @@ export default function CostsPage() {
               meta={fmtDate(a.activity_date)}
               badge={a.category}
               planStatus={a.plan_status}
-              onConfirm={editable && a.plan_status === "draft" ? () => confirmItem("activities", a.id, a.title) : false}
+              onStatusChange={editable ? (st) => changeStatus("activities", a.id, a.title, st) : undefined}
               cost={fmt(a.cost_ron)}
               perPerson={ppLabel(a.cost_ron, a.assignments, participants, cur)}
               info={assignmentLine(a.assignments, "pin", cur)}
@@ -743,12 +756,12 @@ const updatedLabel = (by?: string | null, at?: string | null) =>
     ? `Updated by ${by} · ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
     : null;
 
-function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info, paidInfo, original, image, planStatus, onConfirm, onOpen, onSwipeLeft }: {
+function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info, paidInfo, original, image, planStatus, onStatusChange, onOpen, onSwipeLeft }: {
   title: string;
-  /** Draft/confirmed workflow state; drafts get a chip + confirm button. */
+  /** Draft/confirmed workflow state, always shown as a chip. */
   planStatus?: string | null;
-  /** Confirm this draft (editors only; false/undefined hides the button). */
-  onConfirm?: (() => void) | false;
+  /** Editors: clicking the chip opens a select to switch draft ⇄ confirmed. */
+  onStatusChange?: (s: PlanStatus) => void;
   /** Main image of the entry (booking photo / activity photo), if any. */
   image?: string | null;
   subtitle?: string | null;
@@ -878,24 +891,13 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
                   {badge}
                 </span>
               )}
-              {planStatus === "draft" && (
-                <span className="w-fit rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning">
-                  Draft
-                </span>
-              )}
-              {planStatus === "draft" && onConfirm && (
-                <button
-                  type="button"
-                  title="Confirm this item"
-                  onClick={(e) => {
-                    // Don't trigger the card's tap-to-edit gesture.
-                    e.stopPropagation();
-                    onConfirm();
-                  }}
-                  className="flex cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-600 transition hover:bg-emerald-500/25"
-                >
-                  <Icon name="check" /> Confirm
-                </button>
+              {planStatus !== undefined && (
+                <StatusSelect
+                  status={planStatus}
+                  onChange={onStatusChange}
+                  ariaLabel={`Status of ${title}`}
+                  className="text-[11px]"
+                />
               )}
             </span>
             {meta && <span className="text-sm leading-snug text-muted">{meta}</span>}
