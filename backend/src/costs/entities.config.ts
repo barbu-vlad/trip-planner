@@ -16,7 +16,7 @@ export const ENTITIES: Record<string, EntityConfig> = {
   accommodations: {
     table: "accommodations",
     fields: [
-      "name", "location", "address", "lat", "lng", "check_in", "check_out", "nights",
+      "name", "location", "address", "lat", "lng", "check_in", "check_out", "check_in_time", "check_out_time", "nights",
       "cost_ron", "cost_currency", "cost_original", "booking_url", "notes",
       "sort_order", "image_url", "details", "plan_status",
     ],

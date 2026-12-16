@@ -130,3 +130,41 @@ export function DateTimeField({
     </div>
   );
 }
+/**
+ * A standalone 24h time picker (HeroUI TimeField) for fields that store a
+ * bare "HH:MM" — e.g. a stay's check-in/check-out hour next to its date.
+ */
+export function TimeOnlyField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  /** "HH:MM" (24h); "" = unset. */
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Label>{label}</Label>
+      <TimeField
+        value={value ? parseTime(value) : null}
+        onChange={(v) => {
+          const t = toHM(v);
+          // Commit complete times; an explicit clear (null) empties the
+          // field, while half-typed values keep the previous one.
+          if (t) onChange(t);
+          else if (v == null) onChange("");
+        }}
+        aria-label={label}
+        hourCycle={24}
+      >
+        <TimeField.Group>
+          <TimeField.Input>
+            {(segment) => <TimeField.Segment segment={segment} />}
+          </TimeField.Input>
+        </TimeField.Group>
+      </TimeField>
+    </div>
+  );
+}

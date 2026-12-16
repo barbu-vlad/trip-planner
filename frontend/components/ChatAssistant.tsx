@@ -85,7 +85,7 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 /** Fields worth showing on the card (the rest stays in the payload). */
-const HIDDEN_FIELDS = new Set(["notes", "details", "description", "source_url", "sort_order", "image_url", "arr_date", "dep_tz", "arr_tz", "duration_min"]);
+const HIDDEN_FIELDS = new Set(["notes", "details", "description", "source_url", "sort_order", "image_url", "arr_date", "dep_tz", "arr_tz", "duration_min", "check_in_time", "check_out_time"]);
 
 /** Sparkle mark used for the assistant (no sparkles glyph in the icon set). */
 function SparkleIcon({ className = "" }: { className?: string }) {

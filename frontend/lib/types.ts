@@ -7,6 +7,9 @@ export interface Accommodation {
   lng: number | null;
   check_in: string | null;
   check_out: string | null;
+  /** Printed check-in / check-out hours ("15:00", 24h). */
+  check_in_time?: string | null;
+  check_out_time?: string | null;
   nights: number | null;
   cost_ron: number | string | null;
   booking_url: string | null;

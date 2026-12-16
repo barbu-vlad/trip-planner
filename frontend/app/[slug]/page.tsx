@@ -1057,6 +1057,14 @@ function zoneAbbr(tz?: string | null, date?: string | null): string | null {
   }
 }
 
+/** City part of an IANA zone ("Europe/Bucharest" → "Bucharest"). */
+function zoneCity(tz?: string | null): string | null {
+  if (!tz) return null;
+  const i = tz.lastIndexOf("/");
+  const city = (i >= 0 ? tz.slice(i + 1) : tz).replace(/_/g, " ").trim();
+  return city || null;
+}
+
 const updatedLabel = (by?: string | null, at?: string | null) =>
   by && at
     ? `Updated by ${by} · ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
@@ -1133,6 +1141,8 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
   })();
   const depZone = zoneAbbr(f.dep_tz, f.flight_date);
   const arrZone = zoneAbbr(f.arr_tz, f.arr_date || f.flight_date);
+  const depCity = zoneCity(f.dep_tz);
+  const arrCity = zoneCity(f.arr_tz);
   const logistics = [
     f.aircraft,
     f.dep_terminal && `Terminal ${f.dep_terminal}`,
@@ -1177,9 +1187,9 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
           (EDI) → …"), falling back to the raw route text. */}
       <p className="mt-1 text-sm text-muted">{useResolvedRoute(f.route) ?? f.route}</p>
       <p className="text-sm">
-        {dep ? `dep ${dep}${depZone ? ` ${depZone}` : ""}` : ""}
+        {dep ? `dep ${dep}${depZone ? ` ${depZone}` : ""}${depCity ? ` (${depCity})` : ""}` : ""}
         {dep && arr ? " · " : ""}
-        {arr ? `arr ${arr}${arrZone ? ` ${arrZone}` : ""}${arrPlus ? ` (+${arrPlus})` : ""}` : ""}
+        {arr ? `arr ${arr}${arrZone ? ` ${arrZone}` : ""}${arrCity ? ` (${arrCity})` : ""}${arrPlus ? ` (+${arrPlus})` : ""}` : ""}
         {!dep && !arr && !f.dep_sched && !f.arr_sched ? "times TBC" : ""}
         {!dep && !arr && (f.dep_sched || f.arr_sched)
           ? `${schedDep ? `dep ${schedDep}` : ""}${schedDep && schedArr ? " · " : ""}${schedArr ? `arr ${schedArr}` : ""}`
@@ -1251,6 +1261,11 @@ function CheckOutCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: 
           <Chip size="sm" variant="soft">
             moving day
           </Chip>
+          {a.check_out_time && (
+            <Chip size="sm" variant="soft">
+              by {a.check_out_time}
+            </Chip>
+          )}
           <StatusSelect status={a.plan_status} onChange={onStatusChange} ariaLabel="Stay status" />
         </>
       }
@@ -1281,6 +1296,11 @@ function CheckInCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: {
           <Chip size="sm" variant="soft">
             {NIGHT_LABEL(a.nights)}
           </Chip>
+          {a.check_in_time && (
+            <Chip size="sm" variant="soft">
+              from {a.check_in_time}
+            </Chip>
+          )}
           <StatusSelect status={a.plan_status} onChange={onStatusChange} ariaLabel="Stay status" />
         </>
       }

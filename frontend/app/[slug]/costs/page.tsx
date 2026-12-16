@@ -22,7 +22,7 @@ import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
-import { DateTimeField } from "@/components/DateField";
+import { DateTimeField, TimeOnlyField } from "@/components/DateField";
 import { EmptyState } from "@/components/EmptyState";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { SharedElementTransition } from "react-aria-components";
@@ -1492,7 +1492,17 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                           <Input type="url" />
                         </TextField>
                         {field("check_in", "Check-in", "date")}
+                        <TimeOnlyField
+                          label="Check-in time"
+                          value={form.check_in_time ?? ""}
+                          onChange={setValue("check_in_time")}
+                        />
                         {field("check_out", "Check-out", "date")}
+                        <TimeOnlyField
+                          label="Check-out time"
+                          value={form.check_out_time ?? ""}
+                          onChange={setValue("check_out_time")}
+                        />
                         {field("nights", "Nights", "number")}
                       </>
                     )}
@@ -1522,10 +1532,11 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             <Input />
                           </TextField>
                         </div>
-                        {/* Departs / Arrives / Duration share their own row.
-                            Duration is UI-only ("hh:mm") — parsed into
-                            duration_min on save. */}
-                        <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
+                        {/* Departs and Arrives pair up on wide screens and
+                            stack on narrow ones; Duration gets its own row —
+                            date+time controls are wide and a three-across
+                            row squeezed them on small screens. */}
+                        <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-2">
                           <DateTimeField
                             label="Departs"
                             withTime
@@ -1538,6 +1549,8 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             value={form.arr_sched ?? ""}
                             onChange={setValue("arr_sched")}
                           />
+                        </div>
+                        <div className="sm:col-span-2 sm:max-w-56">
                           <TextField value={form.duration_hm ?? ""} onChange={setValue("duration_hm")}>
                             <Label>Duration</Label>
                             <Input inputMode="numeric" placeholder="03:45" />

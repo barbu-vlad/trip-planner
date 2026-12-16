@@ -119,6 +119,9 @@ export class DbService implements OnModuleDestroy {
       ALTER TABLE flights ADD COLUMN IF NOT EXISTS duration_min INTEGER;
       -- Aircraft type as printed on the booking (e.g. "Boeing 737-800").
       ALTER TABLE flights ADD COLUMN IF NOT EXISTS aircraft TEXT;
+      -- Check-in / check-out hours as printed on the booking ("15:00").
+      ALTER TABLE accommodations ADD COLUMN IF NOT EXISTS check_in_time TEXT;
+      ALTER TABLE accommodations ADD COLUMN IF NOT EXISTS check_out_time TEXT;
       -- Where the activity photo/description came from (Wikipedia/Commons),
       -- shown as a "read more" link + photo credit in the timeline accordion.
       ALTER TABLE activities ADD COLUMN IF NOT EXISTS source_url TEXT;
