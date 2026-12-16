@@ -331,13 +331,13 @@ export default function CostsPage() {
         }
         subtitle={a.location}
         meta={
-          <>
+          <span className="text-xs">
             {fmtDate(a.check_in)}
-            {a.check_in_time && <span className="text-xs"> {a.check_in_time}</span>}
+            {a.check_in_time && <> {a.check_in_time}</>}
             {" → "}
             {fmtDate(a.check_out)}
-            {a.check_out_time && <span className="text-xs"> {a.check_out_time}</span>}
-          </>
+            {a.check_out_time && <> {a.check_out_time}</>}
+          </span>
         }
         badge={`${a.nights} ${a.nights === 1 ? "night" : "nights"}`}
         planStatus={a.plan_status}
@@ -411,10 +411,10 @@ export default function CostsPage() {
         }
         subtitle={a.description}
         meta={
-          <>
+          <span className="text-xs">
             {fmtDate(a.activity_date)}
-            {a.activity_time && <span className="text-xs"> {a.activity_time}</span>}
-          </>
+            {a.activity_time && <> {a.activity_time}</>}
+          </span>
         }
         badge={a.category}
         planStatus={a.plan_status}
