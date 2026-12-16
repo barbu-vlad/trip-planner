@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { orderDayItems } from "@/lib/dayRoute";
 
 export const AIRPORT = { name: "Edinburgh Airport (EDI)", lat: 55.95, lng: -3.3725 };
 
@@ -70,20 +71,21 @@ export function buildWaypoints(args: {
 
   push({ key: "airport-start", name: AIRPORT.name, lat: AIRPORT.lat, lng: AIRPORT.lng, date: null });
 
-  const events: { date: string | null; order: number; wp: RouteWaypoint }[] = [];
+  const events: { date: string | null; order: number; isAct: boolean; wp: RouteWaypoint }[] = [];
   for (const s of args.accommodations) {
     if (s.lat == null || s.lng == null) continue;
     const base = { name: s.name, lat: s.lat, lng: s.lng, date: null as string | null };
     if (s.check_out)
-      events.push({ date: s.check_out, order: 1, wp: { key: `checkout-${s.id}`, ...base, date: s.check_out } });
+      events.push({ date: s.check_out, order: 1, isAct: false, wp: { key: `checkout-${s.id}`, ...base, date: s.check_out } });
     if (s.check_in)
-      events.push({ date: s.check_in, order: 3, wp: { key: `checkin-${s.id}`, ...base, date: s.check_in } });
+      events.push({ date: s.check_in, order: 3, isAct: false, wp: { key: `checkin-${s.id}`, ...base, date: s.check_in } });
   }
   for (const act of args.activities) {
     if (act.lat == null || act.lng == null) continue;
     events.push({
       date: act.activity_date,
       order: 2,
+      isAct: true,
       wp: { key: `activity-${act.id}`, name: act.title, lat: act.lat, lng: act.lng, date: act.activity_date },
     });
   }
@@ -92,6 +94,7 @@ export function buildWaypoints(args: {
     events.push({
       date: t.transport_date,
       order: 2,
+      isAct: false,
       wp: { key: `transport-${t.id}`, name: t.title, lat: t.lat, lng: t.lng, date: t.transport_date },
     });
   }
@@ -101,6 +104,34 @@ export function buildWaypoints(args: {
     if (!y.date) return -1;
     return x.date.localeCompare(y.date);
   });
+
+  // Re-order each day's activities along the optimal route between the day's
+  // stay anchors, so the legs mirror the itinerary's displayed order.
+  let di = 0;
+  while (di < events.length) {
+    const date = events[di].date;
+    if (!date) {
+      di++;
+      continue;
+    }
+    let dj = di;
+    while (dj < events.length && events[dj].date === date) dj++;
+    const actIdx: number[] = [];
+    for (let k = di; k < dj; k++) if (events[k].order === 2 && events[k].isAct) actIdx.push(k);
+    if (actIdx.length >= 2) {
+      const slots = actIdx.map((k) => ({
+        lat: events[k].wp.lat,
+        lng: events[k].wp.lng,
+        ev: events[k],
+      }));
+      const ordered = orderDayItems(slots, args.accommodations, date);
+      actIdx.forEach((k, pos) => {
+        events[k] = ordered[pos].ev;
+      });
+    }
+    di = dj;
+  }
+
   for (const ev of events) push(ev.wp);
 
   // Return to the airport at the end of the trip.

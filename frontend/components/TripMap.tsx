@@ -20,6 +20,7 @@ import { Icon, faSvg, type IconName } from "./Icon";
 import { bulletMeta } from "./TimelineBullet";
 
 import { AIRPORT } from "@/lib/useRouteLegs";
+import { orderDayItems } from "@/lib/dayRoute";
 import { resolveFlightArcs, type FlightArc } from "@/lib/flightArc";
 
 interface LegInfo {
@@ -933,15 +934,15 @@ export default function TripMap() {
 
     push({ ...AIRPORT, date: null });
 
-    const events: { date: string | null; order: number; wp: WP }[] = [];
+    const events: { date: string | null; order: number; isAct: boolean; wp: WP }[] = [];
     for (const s of stays) {
       if (s.lat == null || s.lng == null) continue;
       if (!statusOk(s.plan_status)) continue;
       const base = { name: s.name, lat: s.lat, lng: s.lng, date: null as string | null };
       if (s.check_out)
-        events.push({ date: s.check_out, order: 1, wp: { ...base, date: s.check_out } });
+        events.push({ date: s.check_out, order: 1, isAct: false, wp: { ...base, date: s.check_out } });
       if (s.check_in)
-        events.push({ date: s.check_in, order: 3, wp: { ...base, date: s.check_in } });
+        events.push({ date: s.check_in, order: 3, isAct: false, wp: { ...base, date: s.check_in } });
     }
     for (const act of activities) {
       if (act.lat == null || act.lng == null) continue;
@@ -949,6 +950,7 @@ export default function TripMap() {
       events.push({
         date: act.activity_date,
         order: 2,
+        isAct: true,
         wp: { name: act.title, lat: act.lat, lng: act.lng, date: act.activity_date },
       });
     }
@@ -958,6 +960,7 @@ export default function TripMap() {
       events.push({
         date: t.transport_date,
         order: 2,
+        isAct: false,
         wp: { name: t.title, lat: t.lat, lng: t.lng, date: t.transport_date },
       });
     }
@@ -967,6 +970,34 @@ export default function TripMap() {
       if (!y.date) return -1;
       return x.date.localeCompare(y.date);
     });
+
+    // Same optimal-route ordering as the itinerary, so the drawn polyline
+    // and the timeline never disagree about the day's sequence.
+    let di = 0;
+    while (di < events.length) {
+      const date = events[di].date;
+      if (!date) {
+        di++;
+        continue;
+      }
+      let dj = di;
+      while (dj < events.length && events[dj].date === date) dj++;
+      const actIdx: number[] = [];
+      for (let k = di; k < dj; k++) if (events[k].order === 2 && events[k].isAct) actIdx.push(k);
+      if (actIdx.length >= 2) {
+        const slots = actIdx.map((k) => ({
+          lat: events[k].wp.lat,
+          lng: events[k].wp.lng,
+          ev: events[k],
+        }));
+        const ordered = orderDayItems(slots, stays, date);
+        actIdx.forEach((k, pos) => {
+          events[k] = ordered[pos].ev;
+        });
+      }
+      di = dj;
+    }
+
     for (const ev of events) push(ev.wp);
     // Return to the airport at the end of the trip (undated waypoint).
     push({ ...AIRPORT, date: null });
