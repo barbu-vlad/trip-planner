@@ -101,15 +101,18 @@ export default function CostsPage() {
     toast("Item deleted", { variant: "warning" });
   };
 
+  // All money figures on this page follow the global status filter: the
+  // summary cards, the per-person split and the settlement all aggregate the
+  // filtered (visible) items only.
   const totals = useMemo(() => {
     const sum = (list: { cost_ron: number | string | null }[]) =>
       list.reduce((s, x) => s + Number(x.cost_ron || 0), 0);
-    const acc = sum(accommodations);
-    const fl = sum(flights);
-    const tr = sum(transports);
-    const act = sum(activities);
+    const acc = sum(visAccommodations);
+    const fl = sum(visFlights);
+    const tr = sum(visTransports);
+    const act = sum(visActivities);
     return { acc, fl, tr, act, total: acc + fl + tr + act };
-  }, [accommodations, flights, transports, activities]);
+  }, [visAccommodations, visFlights, visTransports, visActivities]);
 
   // Unified per-person split across every cost entity: costs assigned to
   // specific users are charged to them; items assigned to no one (the
@@ -129,16 +132,16 @@ export default function CostsPage() {
         }
       }
     };
-    scan(accommodations);
-    scan(flights);
-    scan(transports);
-    scan(activities);
+    scan(visAccommodations);
+    scan(visFlights);
+    scan(visTransports);
+    scan(visActivities);
     const base = shared / participants;
     return {
       base,
       users: [...byUser.values()].map((u) => ({ ...u, total: base + u.assigned })),
     };
-  }, [accommodations, flights, transports, activities, participants]);
+  }, [visAccommodations, visFlights, visTransports, visActivities, participants]);
 
 
   // Splitwise-style settlement: what each user PAID vs what each user OWES
@@ -165,10 +168,10 @@ export default function CostsPage() {
         }
       }
     };
-    scan(accommodations);
-    scan(flights);
-    scan(transports);
-    scan(activities);
+    scan(visAccommodations);
+    scan(visFlights);
+    scan(visTransports);
+    scan(visActivities);
     const rows = members.map((m) => ({
       user: m,
       paid: paidM.get(m.id) ?? 0,
@@ -191,7 +194,7 @@ export default function CostsPage() {
       if (creditors[j].net < 0.5) j++;
     }
     return { rows, transfers, hasPayments };
-  }, [accommodations, flights, transports, activities, trip]);
+  }, [visAccommodations, visFlights, visTransports, visActivities, trip]);
 
   const openAdd = (k: typeof kind) => {
     setKind(k);
@@ -310,7 +313,15 @@ export default function CostsPage() {
       </div>
 
       {/* Global status filter (same selection as itinerary & map) */}
-      <StatusFilterChips />
+      <div className="flex flex-col gap-1">
+        <StatusFilterChips />
+        {statusFilter !== "all" && (
+          <p className="text-xs text-muted">
+            Totals, per-person split and settlement below reflect{" "}
+            {statusFilter === "draft" ? "draft items" : "confirmed items"} only.
+          </p>
+        )}
+      </div>
 
       {/* Summary */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
