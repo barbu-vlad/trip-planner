@@ -20,7 +20,7 @@ import { Icon, faSvg, type IconName } from "./Icon";
 import { bulletMeta } from "./TimelineBullet";
 
 import { AIRPORT } from "@/lib/useRouteLegs";
-import { parseFlightEndpoints, arcLatLngs } from "@/lib/flightArc";
+import { resolveFlightArcs, type FlightArc } from "@/lib/flightArc";
 
 interface LegInfo {
   from: string;
@@ -605,24 +605,24 @@ export default function TripMap() {
     if (dayFilter) setOpenDay(dayFilter);
   }, [dayFilter]);
 
-  // Dotted flight arches: resolve each flight's route string to two airport
-  // coordinates and pre-compute the bezier points. Endpoints deliberately do
-  // NOT join the map's fitBounds set — the default view stays focused on the
-  // destination (where the stay/activity dots are), the arch just reaches
-  // out toward the home airport. Round trips produce one arch (deduped).
-  const flightArcs = useMemo(() => {
-    const seen = new Set<string>();
-    const arcs: { points: [number, number][]; status?: string | null }[] = [];
-    for (const f of flights) {
-      const eps = parseFlightEndpoints(f.route);
-      if (!eps) continue;
-      const key = [eps[0].label, eps[1].label].sort().join("-");
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const points = arcLatLngs(eps[0], eps[1]);
-      if (points) arcs.push({ points, status: f.plan_status });
+  // Dotted flight arches: airport names/codes come from each flight's route
+  // text and are resolved via Nominatim (cached in localStorage — see
+  // lib/flightArc). Endpoints deliberately do NOT join the map's fitBounds
+  // set — the default view stays focused on the destination (where the
+  // stay/activity dots are), the arch just reaches out toward the origin.
+  const [flightArcs, setFlightArcs] = useState<FlightArc[]>([]);
+  useEffect(() => {
+    if (!flights.length) {
+      setFlightArcs([]);
+      return;
     }
-    return arcs;
+    let cancelled = false;
+    void resolveFlightArcs(flights).then((arcs) => {
+      if (!cancelled) setFlightArcs(arcs);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [flights]);
 
   // useMemo keeps the array identity stable; without it every render creates
