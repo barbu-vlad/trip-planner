@@ -9,8 +9,14 @@
 
 export type PlanStatus = "draft" | "confirmed";
 
+/**
+ * Chip sizing notes: the select variant reserves room for the chevron with
+ * pr-5 (the text must never run under it — "CONFIRMED" is the long case),
+ * keeps everything on one line (whitespace-nowrap) and never squashes in
+ * flex rows (shrink-0). py-1 + min-h-6 gives a 24px touch target on mobile.
+ */
 const chipBase =
-  "w-fit rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide outline-none focus-visible:ring-2 focus-visible:ring-accent/50";
+  "inline-flex w-fit shrink-0 items-center whitespace-nowrap rounded-full py-1 pl-2.5 pr-5 text-[10px] font-semibold uppercase leading-none tracking-wide outline-none focus-visible:ring-2 focus-visible:ring-accent/50";
 
 const tone = (v: PlanStatus) =>
   v === "draft" ? "bg-amber-500/15 text-amber-600" : "bg-emerald-500/15 text-emerald-600";
@@ -42,7 +48,7 @@ export function StatusSelect({
         const v = e.target.value as PlanStatus;
         if (v !== value) onChange(v);
       }}
-      className={`${chipBase} ${tone(value)} cursor-pointer appearance-none pr-2.5 ${className}`}
+      className={`${chipBase} ${tone(value)} min-h-6 cursor-pointer appearance-none ${className}`}
       style={{
         backgroundImage:
           "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='3'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",

@@ -628,7 +628,7 @@ function FlightCard({ flight: f, editHref, onStatusChange }: { flight: Flight; e
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-display text-base font-semibold">{f.code}</span>
-        <span className="flex items-center gap-1.5">
+        <span className="flex flex-wrap items-center justify-end gap-1.5">
           <StatusSelect status={f.plan_status} onChange={onStatusChange} ariaLabel="Flight status" />
           <FlightStatusChip flight={f} />
           <Chip size="sm" color="accent" variant="soft">

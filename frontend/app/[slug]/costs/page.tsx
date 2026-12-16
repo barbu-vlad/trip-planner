@@ -896,7 +896,6 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
                   status={planStatus}
                   onChange={onStatusChange}
                   ariaLabel={`Status of ${title}`}
-                  className="text-[11px]"
                 />
               )}
             </span>
