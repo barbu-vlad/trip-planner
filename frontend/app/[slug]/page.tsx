@@ -23,6 +23,7 @@ import { fmtDate, money, tripDateLabel } from "@/lib/types";
 import type { Accommodation, Activity, Flight, Transport } from "@/lib/types";
 import { Icon, type IconName } from "@/components/Icon";
 import { useRouteLegs, fmtDuration, type TravelLeg } from "@/lib/useRouteLegs";
+import { useResolvedRoute } from "@/lib/useResolvedRoute";
 
 type EventPayload =
   | { kind: "flight"; flight: Flight }
@@ -905,7 +906,9 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
           {editHref && <EditLink href={editHref} />}
         </span>
       </div>
-      <p className="mt-1 text-sm text-muted">{f.route}</p>
+      {/* Full airport names when they can be resolved ("Edinburgh Airport
+          (EDI) → …"), falling back to the raw route text. */}
+      <p className="mt-1 text-sm text-muted">{useResolvedRoute(f.route) ?? f.route}</p>
       <p className="text-sm">
         {dep ? `dep ${dep}` : ""}
         {dep && arr ? " · " : ""}

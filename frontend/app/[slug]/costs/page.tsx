@@ -26,6 +26,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { SharedElementTransition } from "react-aria-components";
 import { TIMELINE_STYLE } from "@/components/TimelineBullet";
+import { useResolvedRoute } from "@/lib/useResolvedRoute";
 import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import dynamic from "next/dynamic";
 
@@ -349,7 +350,7 @@ export default function CostsPage() {
         title={`${f.code} · ${f.airline}`}
         image={f.image_url}
         subtitle={`Ref ${f.booking_ref}`}
-        meta={f.route}
+        meta={<FlightRouteText route={f.route} />}
         badge={fmtDate(f.flight_date)}
         planStatus={f.plan_status}
         onStatusChange={editable ? (st) => changeStatus("flights", f.id, `${f.code} ${f.airline}`.trim(), st) : undefined}
@@ -1015,7 +1016,7 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
    *  when there is none (stays & activities only). */
   photoSlot?: ReactNode;
   subtitle?: string | null;
-  meta?: string | null;
+  meta?: ReactNode;
   badge?: string | null;
   cost: string;
   /** Adjusted per-person amount based on the assigned users. */
@@ -1196,6 +1197,12 @@ const KIND_NAMES: Record<Kind, string> = {
 };
 
 /** Capitalize a category key for display (values stored lowercase). */
+/** Flight route shown with resolved full airport names when possible. */
+function FlightRouteText({ route }: { route: string | null }) {
+  const resolved = useResolvedRoute(route);
+  return <>{resolved ?? route}</>;
+}
+
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 const SECTION_TITLES: Record<Kind, ReactNode> = {

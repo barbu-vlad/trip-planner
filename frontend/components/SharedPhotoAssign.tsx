@@ -1,46 +1,34 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { useTrip } from "@/lib/trip";
 import { api } from "@/lib/api";
 import { seedAssistant } from "@/lib/assistantBus";
-import { Icon } from "./Icon";
-import type { Accommodation, Activity } from "@/lib/types";
+import { Icon, type IconName } from "./Icon";
+import type {
+  Accommodation,
+  Activity,
+  Flight,
+  Transport,
+} from "@/lib/types";
 
 /**
  * Flow for content shared into the installed PWA (Web Share Target →
- * /share-target → query params on /). Handles everything shareable:
+ * /share-target → query params on /). Everything shareable walks the same
+ * guided path:
  *
- *   • photo   — pick a trip, then tap the stay/activity it belongs to
- *               (stored as that item's image_url), or hand it to the
- *               booking assistant to build a NEW item around it;
- *   • PDF     — booking confirmations/tickets go to the assistant with the
- *               file attached; it proposes a create or an update to an
- *               existing item (the trip data is in its context);
- *   • link    — maps/booking-site/article links go to the assistant, which
- *               already knows how to digest them;
- *   • text    — addresses, notes, opening hours — seeded straight into the
- *               assistant input.
+ *   1. pick the trip,
+ *   2. pick the item type (stay / activity / transport / flight — plus a
+ *      category for activities and transports),
+ *   3. choose UPDATE an existing item — with possible matches proposed
+ *      automatically from the shared content — or ADD a new one.
  *
- * The assistant sees the trip's existing items, so "map it to something we
- * already have" is always one confirmed proposal away.
+ * Photos keep their fast path (tap an item to set it as that item's photo);
+ * everything else is handed to the booking assistant with the file/photo
+ * attached and the chosen action spelled out, so it proposes a confirmation
+ * card instead of guessing.
  */
-
-/** Seed message for the photo → new item path. */
-const CREATE_TEXT =
-  "Create a NEW item for this trip from the attached photo — suggest a fitting title, " +
-  "category and dates from the picture. Keep the photo on the new item.";
-
-/** Seed message for a shared PDF. */
-const pdfText = (name: string) =>
-  `Here is a shared document (${name}) — read it and propose the trip item it belongs to: ` +
-  `create a new one, or update an existing item if it matches something already in the trip.`;
-
-/** Seed message for a shared link. */
-const linkText = (title: string | undefined, url: string) =>
-  `Check this link for the trip${title ? ` — "${title}"` : ""}: ${url}. ` +
-  `If it matches an existing item, propose an update to it; otherwise propose creating the item.`;
 
 /** Fetch a URL and return it as a data URL (used for PDF attachments). */
 async function fileToDataUrl(url: string): Promise<string> {
@@ -106,11 +94,7 @@ function icsToSeedText(raw: string): string {
     return [title, when, location, desc].filter(Boolean).join(" — ");
   }).filter(Boolean);
   if (!events.length) return "";
-  return (
-    `Add these events from a shared calendar to the trip — one item per event, ` +
-    `with fitting titles, categories and dates (skip any that duplicate existing items):\n` +
-    events.map((e, i) => `${i + 1}. ${e}`).join("\n")
-  );
+  return events.map((e, i) => `${i + 1}. ${e}`).join("\n");
 }
 
 /** Extract coordinates from a geo: URI or a Google-Maps q=lat,lng link. */
@@ -135,8 +119,27 @@ type Capture =
   | { kind: "link"; url: string; title?: string }
   | { kind: "text"; text: string };
 
+type EntityKind = "accommodations" | "activities" | "transports" | "flights";
+
+const ENTITY_LABEL: Record<EntityKind, string> = {
+  accommodations: "stay",
+  activities: "activity",
+  transports: "transport",
+  flights: "flight",
+};
+
+const ENTITY_TYPES: { kind: EntityKind; label: string; icon: IconName; color: string }[] = [
+  { kind: "accommodations", label: "Stay", icon: "bed", color: "#2563EB" },
+  { kind: "activities", label: "Activity", icon: "pin", color: "#EA580C" },
+  { kind: "transports", label: "Transport", icon: "car", color: "#0891B2" },
+  { kind: "flights", label: "Flight", icon: "plane", color: "#7C3AED" },
+];
+
+/** Category chips for the two entities that carry one (assistant's taxonomy). */
+const ACTIVITY_CATEGORIES = ["activity", "sight", "nature", "transport", "food", "other"];
+const TRANSPORT_CATEGORIES = ["car", "taxi", "ferry", "train", "bus", "other"];
+
 interface Candidate {
-  entity: "accommodations" | "activities";
   id: number;
   title: string;
   subtitle: string;
@@ -149,10 +152,12 @@ export function SharedPhotoAssign() {
   const [capture, setCapture] = useState<Capture | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [slug, setSlug] = useState<string | null>(null);
+  const [entitySel, setEntitySel] = useState<EntityKind | null>(null);
+  const [catSel, setCatSel] = useState<string | null>(null);
   const [items, setItems] = useState<Candidate[] | null>(null);
   const [loadingItems, setLoadingItems] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Pick up whatever /share-target handed over once auth has resolved.
@@ -195,46 +200,81 @@ export function SharedPhotoAssign() {
       .map((m) => trips.find((t) => t.slug === m.slug))
       .filter((t): t is NonNullable<typeof t> => !!t) ?? [];
 
-  const loadItems = useCallback(async (s: string) => {
-    setSlug(s);
-    setError(null);
-    // Only the photo path shows the item list (direct image assignment).
-    if (capture?.kind !== "image") return;
+  /** Load the selected entity's items (the update/possible-match list). */
+  const loadFor = useCallback(async (s: string, e: EntityKind) => {
     setLoadingItems(true);
+    setItems(null);
+    setError(null);
     try {
-      const [acc, acts] = await Promise.all([
-        api.list<Accommodation>(`/trips/${s}/accommodations`),
-        api.list<Activity>(`/trips/${s}/activities`),
-      ]);
-      setItems([
-        ...acc.map((a) => ({
-          entity: "accommodations" as const,
-          id: a.id,
-          title: a.name,
-          subtitle: a.location || "",
-          image: a.image_url,
-        })),
-        ...acts.map((a) => ({
-          entity: "activities" as const,
-          id: a.id,
-          title: a.title,
-          subtitle: a.description || "",
-          image: a.image_url,
-        })),
-      ]);
+      let list: Candidate[] = [];
+      if (e === "accommodations") {
+        list = (await api.list<Accommodation>(`/trips/${s}/accommodations`)).map((a) => ({
+          id: a.id, title: a.name, subtitle: a.location || "", image: a.image_url,
+        }));
+      } else if (e === "activities") {
+        list = (await api.list<Activity>(`/trips/${s}/activities`)).map((a) => ({
+          id: a.id, title: a.title, subtitle: a.description || "", image: a.image_url,
+        }));
+      } else if (e === "transports") {
+        list = (await api.list<Transport>(`/trips/${s}/transports`)).map((t) => ({
+          id: t.id, title: t.title, subtitle: t.description || "", image: t.image_url,
+        }));
+      } else {
+        list = (await api.list<Flight>(`/trips/${s}/flights`)).map((f) => ({
+          id: f.id,
+          title: `${f.code || ""} ${f.airline || ""}`.trim() || "Flight",
+          subtitle: f.route || "",
+          image: f.image_url,
+        }));
+      }
+      setItems(list);
     } catch {
       setError("Could not load the trip items");
     } finally {
       setLoadingItems(false);
     }
-  }, [capture]);
+  }, []);
 
-  // Exactly one editable trip → skip the trip picker.
+  // Exactly one editable trip → skip the trip picker (type step still shows).
   useEffect(() => {
-    if (capture && !slug && !loadingItems && !items && editorTrips.length === 1)
-      void loadItems(editorTrips[0].slug);
+    if (capture && !slug && editorTrips.length === 1) setSlug(editorTrips[0].slug);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [capture, editorTrips.length]);
+
+  // Words from the shared content — the signal for automatic matching.
+  // Photos carry no text, so they get no match proposals (the full list).
+  const sharedWords = useMemo(() => {
+    if (!capture) return [];
+    let t = "";
+    if (capture.kind === "link") {
+      let path = capture.url;
+      try {
+        path = decodeURIComponent(new URL(capture.url).pathname);
+      } catch {
+        /* keep the raw URL */
+      }
+      t = `${capture.title ?? ""} ${path}`;
+    } else if (capture.kind === "text") t = capture.text;
+    else if (capture.kind === "pdf" || capture.kind === "ics")
+      t = (capture.name ?? "").replace(/[-_.]/g, " ");
+    const stop = new Set(["the", "and", "for", "with", "www", "com", "https", "http", "share"]);
+    return (t.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !stop.has(w));
+  }, [capture]);
+
+  /** Possible matches: items sharing enough words with the shared content. */
+  const matches = useMemo(() => {
+    if (!items || sharedWords.length === 0) return [];
+    const scored = items
+      .map((it) => {
+        const hay = `${it.title} ${it.subtitle}`.toLowerCase();
+        const hits = sharedWords.filter((w) => hay.includes(w)).length;
+        return { it, hits };
+      })
+      .filter((s) => s.hits >= 2)
+      .sort((a, b) => b.hits - a.hits)
+      .slice(0, 3);
+    return scored.map((s) => s.it);
+  }, [items, sharedWords]);
 
   /**
    * Hand the capture to the booking assistant. When the current page has no
@@ -272,67 +312,117 @@ export function SharedPhotoAssign() {
     }
   };
 
-  /** Photo → assistant, creating a NEW item around the picture. */
-  const createFromPhoto = async () => {
-    if (capture?.kind !== "image") return;
-    const image = await photoToDataUrl(capture.url);
-    await sendToAssistant(CREATE_TEXT, [image]);
-  };
-
-  /** Several photos → assistant, one item per photo where sensible. */
-  const sendImagesToAssistant = async () => {
-    if (capture?.kind !== "images") return;
-    const images = await Promise.all(capture.urls.slice(0, 4).map(photoToDataUrl));
-    await sendToAssistant(
-      `Create trip items from these ${images.length} shared photos — one item per photo ` +
-        `where appropriate, with fitting titles, categories and dates. ` +
-        `Keep each photo on its item.`,
-      images
-    );
-  };
-
-  /** PDF → assistant with the file attached (it creates or updates). */
-  const sendPdfToAssistant = async () => {
-    if (capture?.kind !== "pdf") return;
-    const dataUrl = await fileToDataUrl(capture.url);
-    await sendToAssistant(pdfText(capture.name || "document.pdf"), undefined, [
-      { name: capture.name || "document.pdf", dataUrl },
-    ]);
-  };
-
-  /** .ics → parsed event list (falls back to a note when unparseable). */
-  const sendIcsToAssistant = async () => {
-    if (capture?.kind !== "ics") return;
-    const raw = await (await fetch(capture.url)).text();
-    const parsed = icsToSeedText(raw.slice(0, 200_000));
-    await sendToAssistant(
-      parsed ||
-        `Here is a shared calendar file (${capture.name || "calendar.ics"}) that I could not ` +
-          `read automatically — ask me for its contents if you need them.`
-    );
-  };
-
-  /** Link → coordinates text for geo: pins, digest text otherwise. */
-  const sendLinkToAssistant = async () => {
-    if (capture?.kind !== "link") return;
-    const coords = coordsFromLink(capture.url);
-    if (coords) {
-      await sendToAssistant(
-        `Add this shared location to the trip: coordinates ${coords.lat}, ${coords.lng}. ` +
-          `Propose an activity or stop here — create one, or update an existing item if it matches.`
-      );
-      return;
+  /** What the shared content is, in words for the seed messages. */
+  const contentDesc = (): string => {
+    if (!capture) return "this";
+    switch (capture.kind) {
+      case "pdf": return `shared document (${capture.name || "document.pdf"})`;
+      case "ics": return `shared calendar file (${capture.name || "calendar.ics"})`;
+      case "link": return `link ${capture.title ? `"${capture.title}" ` : ""}${capture.url}`;
+      case "text": return `note: "${capture.text}"`;
+      case "image": return "the attached photo";
+      case "images": return `the ${capture.urls.length} attached photos`;
     }
-    await sendToAssistant(linkText(capture.title, capture.url));
   };
 
-  const assign = async (c: Candidate) => {
-    if (capture?.kind !== "image" || !slug) return;
-    setSavingKey(`${c.entity}:${c.id}`);
+  /** Attachments (photo data URLs / PDF data URL) for the current capture. */
+  const attachments = async (): Promise<{ images?: string[]; pdfs?: { name: string; dataUrl: string }[] }> => {
+    if (!capture) return {};
+    if (capture.kind === "image")
+      return { images: [await photoToDataUrl(capture.url)] };
+    if (capture.kind === "images")
+      return { images: await Promise.all(capture.urls.slice(0, 4).map(photoToDataUrl)) };
+    if (capture.kind === "pdf")
+      return { pdfs: [{ name: capture.name || "document.pdf", dataUrl: await fileToDataUrl(capture.url) }] };
+    return {};
+  };
+
+  /** Seed text for creating a new item of the chosen type. */
+  const createSeed = async (): Promise<{ text: string; images?: string[]; pdfs?: { name: string; dataUrl: string }[] }> => {
+    if (!entitySel) return { text: "" };
+    const ent = ENTITY_LABEL[entitySel];
+    const cat = catSel ? ` with category "${catSel}"` : "";
+    const flightNote =
+      entitySel === "flights"
+        ? " The route must contain both airports as IATA codes (e.g. \"OTP-EDI\") — ask for any that are missing."
+        : "";
+    const att = await attachments();
+    if (capture?.kind === "ics") {
+      const raw = await (await fetch(capture.url)).text();
+      const events = icsToSeedText(raw.slice(0, 200_000));
+      return {
+        ...att,
+        text:
+          `Create new ${ent}${cat} items for this trip from these shared calendar events ` +
+          `(skip any that duplicate existing items):\n${events || "The calendar file could not be parsed — ask me for its contents."}` +
+          flightNote,
+      };
+    }
+    if (capture?.kind === "link") {
+      const coords = coordsFromLink(capture.url);
+      if (coords)
+        return {
+          ...att,
+          text:
+            `Create a NEW ${ent}${cat} for this trip at these coordinates: ${coords.lat}, ${coords.lng}. ` +
+            `Suggest a fitting title and details for the place.${flightNote}`,
+        };
+    }
+    return {
+      ...att,
+      text:
+        `Create a NEW ${ent}${cat} for this trip from ${contentDesc()} — suggest a fitting title, ` +
+        `category and dates, and keep the ${capture?.kind === "image" || capture?.kind === "images" ? "photo" : "content"} on the new item.` +
+        flightNote,
+    };
+  };
+
+  /** Seed text for updating one existing item. */
+  const updateSeed = async (item: Candidate): Promise<{ text: string; images?: string[]; pdfs?: { name: string; dataUrl: string }[] }> => {
+    if (!entitySel) return { text: "" };
+    const ent = ENTITY_LABEL[entitySel];
+    const att = await attachments();
+    if (capture?.kind === "ics") {
+      const raw = await (await fetch(capture.url)).text();
+      const events = icsToSeedText(raw.slice(0, 200_000));
+      return {
+        ...att,
+        text:
+          `Update the existing ${ent} "${item.title}" (id #${item.id}) if the shared calendar ` +
+          `contains changes for it:\n${events}`,
+      };
+    }
+    return {
+      ...att,
+      text:
+        `Update the existing ${ent} "${item.title}" (id #${item.id}) using ${contentDesc()} — ` +
+        `merge in the details it carries and keep the item's other fields.`,
+    };
+  };
+
+  const runAssistant = async (
+    seed: () => Promise<{ text: string; images?: string[]; pdfs?: { name: string; dataUrl: string }[] }>,
+    key: string
+  ) => {
+    setSavingKey(key);
+    try {
+      const { text, images, pdfs } = await seed();
+      if (text) await sendToAssistant(text, images, pdfs);
+    } catch {
+      setError("Could not prepare the shared content — try again");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  /** Photo fast path: set it as an item's picture directly. */
+  const assignPhoto = async (c: Candidate) => {
+    if (capture?.kind !== "image" || !slug || !entitySel) return;
+    setSavingKey(`assign:${c.id}`);
     setError(null);
     try {
-      await api.update(`/trips/${slug}/${c.entity}`, c.id, { image_url: capture.url });
-      setDone(true);
+      await api.update(`/trips/${slug}/${entitySel}`, c.id, { image_url: capture.url });
+      setDone(`Photo added to “${c.title}” ✓`);
       window.setTimeout(() => setDismissed(true), 1500);
     } catch {
       setError("Could not save the photo — try again");
@@ -343,32 +433,57 @@ export function SharedPhotoAssign() {
 
   if (!capture || dismissed) return null;
 
-  const isImage = capture.kind === "image";
-  const needsItems = isImage;
-  const heading = done
-    ? "Photo added ✓"
-    : !slug
-      ? "Add to your trip"
-      : isImage
-        ? "Which item is this photo of?"
-        : capture.kind === "images"
-          ? `Add these ${capture.urls.length} photos`
-          : capture.kind === "pdf"
-            ? "Add this document"
-            : capture.kind === "ics"
-              ? "Add this calendar"
-              : capture.kind === "link"
-                ? "Add this link"
-                : "Add this note";
+  const step = !slug ? "trip" : !entitySel ? "type" : "action";
+  const cats =
+    entitySel === "activities" ? ACTIVITY_CATEGORIES
+    : entitySel === "transports" ? TRANSPORT_CATEGORIES
+    : null;
 
-  /** One tap for the assistant path, dispatched by capture kind. */
-  const onAssistantTap = () => {
-    if (capture.kind === "pdf") return sendPdfToAssistant();
-    if (capture.kind === "ics") return sendIcsToAssistant();
-    if (capture.kind === "images") return sendImagesToAssistant();
-    if (capture.kind === "link") return sendLinkToAssistant();
-    if (capture.kind === "text") return sendToAssistant(capture.text);
-    return Promise.resolve();
+  const heading = done ?? (
+    step === "trip"
+      ? "Add to your trip"
+      : step === "type"
+        ? "What kind of item is it?"
+        : `Update or add a ${ENTITY_LABEL[entitySel!]}`
+  );
+
+  /** Item row — tap = photo fast path (single photo) or assistant update. */
+  const itemRow = (c: Candidate, highlight = false) => {
+    const key = `item:${c.id}`;
+    const clickable = capture.kind === "image" ? assignPhoto : (it: Candidate) =>
+      runAssistant(() => updateSeed(it), key);
+    return (
+      <button
+        key={c.id}
+        type="button"
+        disabled={savingKey !== null}
+        onClick={() => void clickable(c)}
+        className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition disabled:opacity-60 ${
+          highlight
+            ? "border-accent/40 bg-accent/8 hover:bg-accent/12"
+            : "border-foreground/10 bg-foreground/4 hover:bg-foreground/8"
+        }`}
+      >
+        {c.image ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={c.image} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+        ) : (
+          <span
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white"
+            style={{ background: ENTITY_TYPES.find((t) => t.kind === entitySel)?.color }}
+          >
+            <Icon name={ENTITY_TYPES.find((t) => t.kind === entitySel)?.icon ?? "pin"} />
+          </span>
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{c.title}</span>
+          {c.subtitle && <span className="block truncate text-xs text-muted">{c.subtitle}</span>}
+        </span>
+        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-muted">
+          {savingKey === key ? "…" : capture.kind === "image" ? "Set photo" : "Update"}
+        </span>
+      </button>
+    );
   };
 
   return (
@@ -382,9 +497,9 @@ export function SharedPhotoAssign() {
         className="max-h-[80vh] w-full overflow-hidden rounded-t-3xl border border-foreground/15 bg-background shadow-2xl sm:max-w-md sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header — a preview of the shared content + what's being asked. */}
+        {/* Header — a preview of the shared content + the current step. */}
         <div className="flex items-center gap-3 border-b border-foreground/10 px-5 py-4">
-          {isImage || capture.kind === "images" ? (
+          {capture.kind === "image" || capture.kind === "images" ? (
             <span className="relative shrink-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -454,7 +569,7 @@ export function SharedPhotoAssign() {
           )}
 
           {/* Step 1: pick the trip. */}
-          {!slug && !loadingItems && (
+          {step === "trip" && (
             <div className="space-y-1.5">
               {editorTrips.length === 0 && (
                 <p className="px-2 py-3 text-center text-sm text-muted">
@@ -465,7 +580,10 @@ export function SharedPhotoAssign() {
                 <button
                   key={t.slug}
                   type="button"
-                  onClick={() => void loadItems(t.slug)}
+                  onClick={() => {
+                    setSlug(t.slug);
+                    setError(null);
+                  }}
                   className="flex w-full items-center gap-2.5 rounded-xl border border-foreground/10 bg-foreground/4 px-3 py-2.5 text-left transition hover:bg-foreground/8"
                 >
                   <Icon name="compass" className="shrink-0 text-accent" />
@@ -476,132 +594,146 @@ export function SharedPhotoAssign() {
             </div>
           )}
 
-          {loadingItems && (
-            <div className="space-y-1.5">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="h-14 animate-pulse rounded-xl bg-foreground/8" />
+          {/* Step 2: pick the item type. */}
+          {step === "type" && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {ENTITY_TYPES.map((t) => (
+                <button
+                  key={t.kind}
+                  type="button"
+                  onClick={() => {
+                    setEntitySel(t.kind);
+                    setCatSel(null);
+                    void loadFor(slug!, t.kind);
+                  }}
+                  className="flex items-center gap-2.5 rounded-xl border border-foreground/10 bg-foreground/4 px-3 py-3 text-left transition hover:bg-foreground/8"
+                >
+                  <span
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white"
+                    style={{ background: t.color }}
+                  >
+                    <Icon name={t.icon} />
+                  </span>
+                  <span className="text-sm font-medium">{t.label}</span>
+                </button>
               ))}
             </div>
           )}
 
-          {/* Step 2a: multi-photos / PDF / calendar / link / text → one-tap
-              hand-off to the assistant. It sees the trip's items, so it
-              proposes an update when the content matches something existing
-              and a create otherwise. */}
-          {slug && !isImage && !loadingItems && (
+          {/* Step 3: update an existing item (matches first) or add new. */}
+          {step === "action" && (
             <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSlug(null);
-                  setItems(null);
-                }}
-                className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-accent"
-              >
-                ← Other trip
-              </button>
-              <button
-                type="button"
-                disabled={savingKey !== null}
-                onClick={() => void onAssistantTap().catch(() => setError("Could not prepare the shared content — try again"))}
-                className="flex w-full items-center gap-2.5 rounded-xl border border-accent/30 bg-accent/8 px-3 py-3 text-left transition hover:bg-accent/12 disabled:opacity-60"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
-                  <Icon name="edit" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium">Add with the assistant</span>
-                  <span className="block text-xs text-muted">
-                    {capture.kind === "images"
-                      ? "It suggests an item per photo — keep or edit each proposal"
-                      : capture.kind === "ics"
-                        ? "It reads the events and proposes an item for each"
-                        : "It creates a new item — or updates an existing one if this matches something in the trip"}
-                  </span>
-                </span>
-                {savingKey === "assistant" && (
-                  <span className="inline-block size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
-                )}
-              </button>
-            </div>
-          )}
-
-          {/* Step 2b: photo → attach to an existing item or create a new one. */}
-          {slug && isImage && needsItems && items && (
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSlug(null);
-                  setItems(null);
-                }}
-                className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-accent"
-              >
-                ← Other trip
-              </button>
-              {/* Nothing existing to attach to? Let the assistant build a
-                  brand-new item around the photo instead. */}
-              <button
-                type="button"
-                disabled={savingKey !== null}
-                onClick={() => void createFromPhoto().catch(() => setError("Could not prepare the photo — try again"))}
-                className="flex w-full items-center gap-2.5 rounded-xl border border-accent/30 bg-accent/8 px-3 py-2.5 text-left transition hover:bg-accent/12 disabled:opacity-60"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
-                  <Icon name="edit" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium">
-                    {items.length === 0
-                      ? "Create a new item with this photo"
-                      : "None of these — create a new item"}
-                  </span>
-                  <span className="block text-xs text-muted">
-                    The assistant suggests a stay/activity from the picture
-                  </span>
-                </span>
-                {savingKey === "assistant" && (
-                  <span className="inline-block size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
-                )}
-              </button>
-              {items.length === 0 && (
-                <p className="px-2 py-2 text-center text-xs text-muted">
-                  This trip has no stays or activities yet.
-                </p>
-              )}
-              {items.map((c) => {
-                const key = `${c.entity}:${c.id}`;
-                return (
+              <div className="flex items-center justify-between px-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEntitySel(null);
+                    setItems(null);
+                    setCatSel(null);
+                  }}
+                  className="flex items-center gap-1.5 py-1 text-xs font-medium text-accent"
+                >
+                  ← Back
+                </button>
+                {slug && (
                   <button
-                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setSlug(null);
+                      setEntitySel(null);
+                      setItems(null);
+                    }}
+                    className="py-1 text-xs font-medium text-accent"
+                  >
+                    Other trip
+                  </button>
+                )}
+              </div>
+
+              {loadingItems && (
+                <div className="space-y-1.5">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="h-14 animate-pulse rounded-xl bg-foreground/8" />
+                  ))}
+                </div>
+              )}
+
+              {items && (
+                <>
+                  {/* Optional category for the two entities that carry one. */}
+                  {cats && (
+                    <div className="flex flex-wrap items-center gap-1.5 px-1 py-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                        Category
+                      </span>
+                      {cats.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setCatSel(catSel === c ? null : c)}
+                          className={`rounded-full px-2.5 py-1 text-xs transition ${
+                            catSel === c
+                              ? "bg-accent font-semibold text-accent-foreground"
+                              : "bg-foreground/6 text-muted hover:bg-foreground/10"
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Automatic match proposals. */}
+                  {matches.length > 0 && (
+                    <>
+                      <p className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                        Possible match{matches.length > 1 ? "es" : ""}
+                      </p>
+                      {matches.map((c) => itemRow(c, true))}
+                    </>
+                  )}
+
+                  {/* All items of this type. */}
+                  {items.length === 0 ? (
+                    <p className="px-2 py-2 text-center text-xs text-muted">
+                      No {ENTITY_LABEL[entitySel!]}s in this trip yet — add the first one below.
+                    </p>
+                  ) : (
+                    matches.length > 0 && (
+                      <p className="px-2 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                        All {ENTITY_LABEL[entitySel!]}s
+                      </p>
+                    )
+                  )}
+                  {items.filter((it) => !matches.includes(it)).map((c) => itemRow(c))}
+
+                  {/* Add new — the assistant builds the item around the content. */}
+                  <button
                     type="button"
                     disabled={savingKey !== null}
-                    onClick={() => void assign(c)}
-                    className="flex w-full items-center gap-2.5 rounded-xl border border-foreground/10 bg-foreground/4 px-3 py-2 text-left transition hover:bg-foreground/8 disabled:opacity-60"
+                    onClick={() =>
+                      void runAssistant(createSeed, "create")
+                    }
+                    className="flex w-full items-center gap-2.5 rounded-xl border border-accent/30 bg-accent/8 px-3 py-3 text-left transition hover:bg-accent/12 disabled:opacity-60"
                   >
-                    {c.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={c.image} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
-                    ) : (
-                      <span
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white"
-                        style={{ background: c.entity === "accommodations" ? "#2563EB" : "#B06000" }}
-                      >
-                        <Icon name={c.entity === "accommodations" ? "bed" : "pin"} />
-                      </span>
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{c.title}</span>
-                      {c.subtitle && (
-                        <span className="block truncate text-xs text-muted">{c.subtitle}</span>
-                      )}
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
+                      <Icon name="edit" />
                     </span>
-                    {savingKey === key && (
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium">
+                        Add as new {ENTITY_LABEL[entitySel!]}
+                        {catSel ? ` (${catSel})` : ""}
+                      </span>
+                      <span className="block text-xs text-muted">
+                        The assistant drafts it from the shared content — you confirm the card
+                      </span>
+                    </span>
+                    {savingKey === "create" && (
                       <span className="inline-block size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
                     )}
                   </button>
-                );
-              })}
+                </>
+              )}
             </div>
           )}
         </div>

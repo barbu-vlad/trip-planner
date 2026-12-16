@@ -56,7 +56,9 @@ function samePoint(a: ResolvedPoint, b: ResolvedPoint) {
 
 // ---------- Nominatim resolution (cached) ----------
 
-const CACHE_KEY = "airport-coords-v1";
+// v2: labels now carry the airport's full name, not just the code — old
+// entries would keep showing bare codes.
+const CACHE_KEY = "airport-coords-v2";
 const TTL_MS = 90 * 24 * 3600 * 1000; // 90 days
 
 type CacheEntry = { lat: number; lng: number; label: string; at: number } | { miss: true; at: number };
@@ -79,11 +81,15 @@ function writeCache(cache: Record<string, CacheEntry>) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** In-flight dedupe: two cards resolving "OTP" at once share one request. */
+const inflight = new Map<string, Promise<ResolvedPoint | null>>();
+
 /**
  * Resolve one airport reference: a bare IATA code first (Nominatim indexes
  * them — "OTP" hits Otopeni exactly), then "<code> Airport", then name
  * variants. Misses are cached too, so a hopeless string costs one lookup
- * per 90 days instead of one per page load.
+ * per 90 days instead of one per page load. The label is the airport's
+ * FULL name ("Edinburgh Airport"), not the bare code.
  */
 async function geocode(ref: AirportRef, cache: Record<string, CacheEntry>): Promise<ResolvedPoint | null> {
   const key = ref.code ?? ref.name!;
@@ -92,35 +98,70 @@ async function geocode(ref: AirportRef, cache: Record<string, CacheEntry>): Prom
     if ("miss" in hit) return null;
     return { lat: hit.lat, lng: hit.lng, label: hit.label };
   }
-  const queries: string[] = ref.code
-    ? [ref.code, `${ref.code} Airport`]
-    : [`${ref.name} Airport`, ref.name!];
-  for (const q of queries) {
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`
-      );
-      const data = (await res.json()) as { lat?: string; lon?: string; display_name?: string }[];
-      if (Array.isArray(data) && data[0]?.lat && data[0]?.lon) {
-        const label = ref.code ?? ((data[0].display_name || "").split(",")[0] || ref.name!);
-        const entry: CacheEntry = {
-          lat: Number(data[0].lat),
-          lng: Number(data[0].lon),
-          label,
-          at: Date.now(),
-        };
-        cache[key] = entry;
-        writeCache(cache);
-        return { lat: entry.lat, lng: entry.lng, label };
+  const pending = inflight.get(key);
+  if (pending) return pending;
+  const run = (async (): Promise<ResolvedPoint | null> => {
+    const queries: string[] = ref.code
+      ? [ref.code, `${ref.code} Airport`]
+      : [`${ref.name} Airport`, ref.name!];
+    for (const q of queries) {
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`
+        );
+        const data = (await res.json()) as { lat?: string; lon?: string; display_name?: string }[];
+        if (Array.isArray(data) && data[0]?.lat && data[0]?.lon) {
+          // Full display name ("Aeroportul Henri Coandă - Otopeni (OTP)",
+          // "Edinburgh Airport") — cards show it, not just the code.
+          const first = (data[0].display_name || "").split(",")[0].trim();
+          const label = ref.code
+            ? first.includes(ref.code)
+              ? first
+              : `${first} (${ref.code})`
+            : first || ref.name!;
+          const entry: CacheEntry = {
+            lat: Number(data[0].lat),
+            lng: Number(data[0].lon),
+            label,
+            at: Date.now(),
+          };
+          cache[key] = entry;
+          writeCache(cache);
+          return { lat: entry.lat, lng: entry.lng, label };
+        }
+      } catch {
+        /* network hiccup — try the next query variant */
       }
-    } catch {
-      /* network hiccup — try the next query variant */
+      await sleep(1100); // Nominatim asks for ≤1 request/second
     }
-    await sleep(1100); // Nominatim asks for ≤1 request/second
+    cache[key] = { miss: true, at: Date.now() };
+    writeCache(cache);
+    return null;
+  })();
+  inflight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    inflight.delete(key);
   }
-  cache[key] = { miss: true, at: Date.now() };
-  writeCache(cache);
-  return null;
+}
+
+/**
+ * Human route for display: "Edinburgh Airport (EDI) → Otopeni (OTP)" —
+ * both endpoints resolved to their full names. Null when the route text
+ * doesn't name two airports (caller shows the raw route instead).
+ */
+export async function resolveRouteDisplay(route: string): Promise<string | null> {
+  const refs = parseFlightRefs(route).filter((r) => r.code || r.name);
+  if (refs.length < 2) return null;
+  const cache = readCache();
+  const parts: string[] = [];
+  for (const ref of refs.slice(0, 2)) {
+    const pt = await geocode(ref, cache);
+    if (!pt) return null;
+    parts.push(pt.label);
+  }
+  return parts.join(" → ");
 }
 
 export interface FlightArc {
