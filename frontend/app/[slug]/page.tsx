@@ -13,6 +13,7 @@ import { PhotoSlot } from "@/components/PhotoSlot";
 import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
+import { EmptyState } from "@/components/EmptyState";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
 import { api } from "@/lib/api";
 import { useStatusFilter, passesStatusFilter, setStatusFilter } from "@/lib/statusFilter";
@@ -659,9 +660,24 @@ export default function ItineraryPage() {
           </section>
         ))}
         {days.length === 0 && (
-          <p className="ml-6 mt-6 text-sm text-muted">
-            Nothing matches the current filters — turn some types back on.
-          </p>
+          <Reveal className="mt-6">
+            <EmptyState
+              icon="compass"
+              title="Nothing to show yet"
+              hint="No entries match the current filters — turn some types back on."
+              action={
+                hiddenTypes.size > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => setHiddenTypes(new Set())}
+                  >
+                    Show all
+                  </Button>
+                ) : undefined
+              }
+            />
+          </Reveal>
         )}
       </div>
 

@@ -18,6 +18,7 @@
     "leaflet": "^1.9.4",
     "next": "^15.1.6",
     "react": "^19.0.0",
+    "react-aria-components": "^1.23.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {

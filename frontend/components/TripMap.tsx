@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Card } from "@heroui/react";
+import { Card, Tabs } from "@heroui/react";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { SharedElementTransition } from "react-aria-components";
 import { Skeleton } from "@/components/Skeleton";
 import { useTripData } from "../lib/useTripData";
 import { api, API_BASE } from "@/lib/api";
@@ -585,6 +587,8 @@ export default function TripMap() {
 
   /** Accordion: only one day group open at a time. */
   const [openDay, setOpenDay] = useState<string | null>(null);
+  // Desktop (lg+): the day groups render as tabs instead of accordions.
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
   const accInitRef = useRef(false);
   // First data arrival: open the first group (or the filtered day) once.
   useEffect(() => {
@@ -1161,6 +1165,76 @@ export default function TripMap() {
     legPopupRef.current = popup;
   };
 
+  /** One day's legs list — shared by the mobile accordion and the desktop
+   *  day tabs. `bordered` adds the hairline that separates it from the day
+   *  header in the accordion layout. */
+  const renderDayLegs = (groupLegs: LegInfo[], bordered: boolean) => (
+    <ul
+      className={`flex min-h-0 flex-col gap-1.5 overflow-hidden p-2 ${
+        bordered ? "border-t border-foreground/8" : ""
+      }`}
+    >
+      {groupLegs.map((leg) => {
+        const i = legs.indexOf(leg);
+        return (
+          <li
+            key={i}
+            className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-1.5"
+          >
+            <button
+              type="button"
+              onClick={() => focusLeg(i)}
+              aria-pressed={activeLeg === i}
+              className={`flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-xl px-3 py-2.5 text-left transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
+                activeLeg === i
+                  ? "bg-emerald-500/15 ring-1 ring-emerald-500/50"
+                  : "bg-foreground/[0.04] hover:bg-foreground/[0.08] dark:bg-foreground/[0.07]"
+              }`}
+            >
+              {/* On phones the stop names wrap over as many lines as they
+                  need — no truncation, so the full text is readable; km/time
+                  sit on their own line below. */}
+              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm leading-snug text-foreground">
+                <span className="break-words">{leg.from}</span>
+                <span aria-hidden className="shrink-0 text-accent">
+                  →
+                </span>
+                <span className="break-words">{leg.to}</span>
+              </span>
+              <span className="flex items-center gap-3 text-sm sm:shrink-0">
+                <span className="font-medium text-foreground">
+                  {leg.km.toFixed(0)} km
+                </span>
+                <span className="text-muted">
+                  {formatDuration(leg.minutes)}
+                </span>
+              </span>
+            </button>
+            <span
+              className="flex shrink-0 items-center gap-1 self-end sm:self-auto"
+              role="group"
+              aria-label={`Navigate ${leg.from} to ${leg.to}`}
+            >
+              {navLinks(leg).map((n) => (
+                <a
+                  key={n.key}
+                  href={n.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Open this leg in ${n.label}`}
+                  aria-label={`Open this leg in ${n.label}`}
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg bg-foreground/[0.06] text-xs font-bold text-muted transition-colors hover:bg-foreground/[0.14] hover:text-foreground"
+                >
+                  {n.label[0]}
+                </a>
+              ))}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   if (loading)
     return (
       /* Page skeleton mirroring the real layout: hero (label, title, legend
@@ -1440,11 +1514,92 @@ export default function TripMap() {
             activities → check-ins → airport.
           </p>
           <p className="mb-2 text-xs text-muted">
-            Tap a leg to highlight it on the map (green) and see its details —
-            the G / A / W buttons open it for navigation in Google Maps, Apple
-            Maps or Waze. Only one day is expanded at a time.
+            {isDesktop
+              ? "Pick a day tab to list its legs — tap a leg to highlight it on the map (green); the G / A / W buttons open it in Google Maps, Apple Maps or Waze."
+              : "Tap a leg to highlight it on the map (green) and see its details — the G / A / W buttons open it for navigation in Google Maps, Apple Maps or Waze. Only one day is expanded at a time."}
             {dayFilter && " Showing only the selected day — pick “All days” to see the full route."}
           </p>
+          {isDesktop ? (
+            <SharedElementTransition>
+            <Tabs
+              selectedKey={openDay ?? legGroups[0]?.[0] ?? "undated"}
+              onSelectionChange={(key) =>
+                setOpenDay(String(key) === "undated" ? null : String(key))
+              }
+            >
+              <Tabs.ListContainer className="overflow-x-auto">
+                <Tabs.List>
+                  {legGroups.map(([day, groupLegs]) => {
+                    const id = day ?? "undated";
+                    // The selected day tab gets a rounded capsule derived
+                    // from the primary (accent) colour.
+                    const selected =
+                      id === (openDay ?? legGroups[0]?.[0] ?? "undated");
+                    return (
+                      <Tabs.Tab
+                        key={id}
+                        id={id}
+                        className="whitespace-nowrap"
+                        style={
+                          selected
+                            ? {
+                                backgroundColor:
+                                  "color-mix(in oklab, var(--accent) 16%, transparent)",
+                                color: "var(--accent)",
+                                borderRadius: "0.75rem",
+                                boxShadow:
+                                  "inset 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent)",
+                              }
+                            : undefined
+                        }
+                      >
+                        {day ? (
+                          <>
+                            Day {days.indexOf(day) + 1}
+                            <span
+                              className={
+                                selected ? "font-normal opacity-75" : "font-normal text-muted"
+                              }
+                            >
+                              {" "}
+                              · {dayLabel(day)}
+                            </span>
+                          </>
+                        ) : (
+                          "Undated stops"
+                        )}
+                        <span
+                          className={`ml-2 rounded-full px-2 py-0.5 text-xs ${
+                            selected ? "opacity-80" : "bg-foreground/8 text-muted"
+                          }`}
+                          style={
+                            selected
+                              ? { backgroundColor: "color-mix(in oklab, var(--accent) 14%, transparent)" }
+                              : undefined
+                          }
+                        >
+                          {groupLegs.length}
+                        </span>
+                      </Tabs.Tab>
+                    );
+                  })}
+                  <Tabs.Indicator />
+                </Tabs.List>
+              </Tabs.ListContainer>
+              {legGroups.map(([day, groupLegs]) => (
+                <Tabs.Panel
+                  key={day ?? "undated"}
+                  id={day ?? "undated"}
+                  className="mt-3"
+                >
+                  <div className="tl-card overflow-hidden rounded-2xl">
+                    {renderDayLegs(groupLegs, false)}
+                  </div>
+                </Tabs.Panel>
+              ))}
+            </Tabs>
+            </SharedElementTransition>
+          ) : (
           <ul aria-label="Route legs by day" className="flex flex-col gap-2">
             {legGroups.map(([day, groupLegs]) => {
               const open = openDay === day;
@@ -1521,72 +1676,13 @@ export default function TripMap() {
                       visibility flip so collapsed legs stay out of the
                       accessibility tree and tab order. */}
                   <div className={`acc-panel${open ? " open" : ""}`}>
-                    <ul className="flex min-h-0 flex-col gap-1.5 overflow-hidden border-t border-foreground/8 p-2">
-                      {groupLegs.map((leg) => {
-                        const i = legs.indexOf(leg);
-                        return (
-                          <li
-                            key={i}
-                            className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-1.5"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => focusLeg(i)}
-                              aria-pressed={activeLeg === i}
-                              className={`flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-xl px-3 py-2.5 text-left transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
-                                activeLeg === i
-                                  ? "bg-emerald-500/15 ring-1 ring-emerald-500/50"
-                                  : "bg-foreground/[0.04] hover:bg-foreground/[0.08] dark:bg-foreground/[0.07]"
-                              }`}
-                            >
-                              {/* On phones the stop names wrap over as many
-                                  lines as they need — no truncation, so the
-                                  full text is readable; km/time sit on their
-                                  own line below. */}
-                              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm leading-snug text-foreground">
-                                <span className="break-words">{leg.from}</span>
-                                <span aria-hidden className="shrink-0 text-accent">
-                                  →
-                                </span>
-                                <span className="break-words">{leg.to}</span>
-                              </span>
-                              <span className="flex items-center gap-3 text-sm sm:shrink-0">
-                                <span className="font-medium text-foreground">
-                                  {leg.km.toFixed(0)} km
-                                </span>
-                                <span className="text-muted">
-                                  {formatDuration(leg.minutes)}
-                                </span>
-                              </span>
-                            </button>
-                            <span
-                              className="flex shrink-0 items-center gap-1 self-end sm:self-auto"
-                              role="group"
-                              aria-label={`Navigate ${leg.from} to ${leg.to}`}
-                            >
-                              {navLinks(leg).map((n) => (
-                                <a
-                                  key={n.key}
-                                  href={n.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title={`Open this leg in ${n.label}`}
-                                  aria-label={`Open this leg in ${n.label}`}
-                                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg bg-foreground/[0.06] text-xs font-bold text-muted transition-colors hover:bg-foreground/[0.14] hover:text-foreground"
-                                >
-                                  {n.label[0]}
-                                </a>
-                              ))}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    {renderDayLegs(groupLegs, true)}
                     </div>
                 </li>
               );
             })}
           </ul>
+          )}
           <p className="mt-2 text-xs text-muted">
             Map data © OpenStreetMap contributors · routing by OSRM (free).{" "}
             <a

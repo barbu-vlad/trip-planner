@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Button, Card, Input, InputGroup, Label, ListBox, ListBoxItem, Modal,
-  Select, TextArea, TextField, toast, useOverlayState,
+  Select, Tabs, TextArea, TextField, toast, useOverlayState,
 } from "@heroui/react";
 import { Skeleton } from "@/components/Skeleton";
 import Reveal from "@/components/Reveal";
@@ -22,6 +22,9 @@ import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
+import { EmptyState } from "@/components/EmptyState";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { SharedElementTransition } from "react-aria-components";
 import { TIMELINE_STYLE } from "@/components/TimelineBullet";
 import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import dynamic from "next/dynamic";
@@ -102,6 +105,11 @@ export default function CostsPage() {
   const visFlights = flights.filter((f) => passesStatusFilter(f.plan_status, statusFilter));
   const visTransports = transports.filter((t) => passesStatusFilter(t.plan_status, statusFilter));
   const visActivities = activities.filter((a) => passesStatusFilter(a.plan_status, statusFilter));
+
+  // Desktop (lg+): the four cost kinds render as tabs instead of stacked
+  // accordions; phones keep the accordion sections below.
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const [activeKind, setActiveKind] = useState<Kind>("accommodations");
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
@@ -303,6 +311,202 @@ export default function CostsPage() {
       </Card>
     );
 
+  // The four section bodies, extracted so the mobile accordions and the
+  // desktop tabs render the exact same cards from one place.
+  const staysGrid = visAccommodations.map((a, i) => (
+    <Reveal key={a.id} delay={i * 40} className="mb-3 break-inside-avoid">
+      <ItemCard
+        title={a.name}
+        image={a.image_url}
+        photoSlot={
+          editable ? (
+            <PhotoSlot
+              onUploaded={uploadPhoto("accommodations", a.id, a.name)}
+              label="Add photo"
+              hint="click or drop"
+            />
+          ) : undefined
+        }
+        subtitle={a.location}
+        meta={`${fmtDate(a.check_in)} → ${fmtDate(a.check_out)}`}
+        badge={`${a.nights} ${a.nights === 1 ? "night" : "nights"}`}
+        planStatus={a.plan_status}
+        onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, a.name, st) : undefined}
+        cost={fmt(a.cost_ron)}
+        perPerson={ppLabel(a.cost_ron, a.assignments, participants, cur)}
+        info={assignmentLine(a.assignments, "bed", cur)}
+        paidInfo={paidLine(a.payers, cur)}
+        original={originalLine(a, cur)}
+        updated={updatedLabel(a.updated_by, a.updated_at)}
+        onOpen={editable && (() => openEdit("accommodations", a))}
+        onSwipeLeft={editable && (() => requestDelete("accommodations", a.id, a.name))}
+      />
+    </Reveal>
+  ));
+  const flightsGrid = visFlights.map((f, i) => (
+    <Reveal key={f.id} delay={i * 40} className="mb-3 break-inside-avoid">
+      <ItemCard
+        title={`${f.code} · ${f.airline}`}
+        image={f.image_url}
+        subtitle={`Ref ${f.booking_ref}`}
+        meta={f.route}
+        badge={fmtDate(f.flight_date)}
+        planStatus={f.plan_status}
+        onStatusChange={editable ? (st) => changeStatus("flights", f.id, `${f.code} ${f.airline}`.trim(), st) : undefined}
+        cost={fmt(f.cost_ron)}
+        perPerson={ppLabel(f.cost_ron, f.assignments, participants, cur)}
+        info={assignmentLine(f.assignments, "plane", cur)}
+        paidInfo={paidLine(f.payers, cur)}
+        original={originalLine(f, cur)}
+        updated={updatedLabel(f.updated_by, f.updated_at)}
+        onOpen={editable && (() => openEdit("flights", f))}
+        onSwipeLeft={editable && (() => requestDelete("flights", f.id, f.route || f.airline || f.code || "Flight"))}
+      />
+    </Reveal>
+  ));
+  const transportsGrid = visTransports.map((t, i) => (
+    <Reveal key={t.id} delay={i * 40} className="mb-3 break-inside-avoid">
+      <ItemCard
+        title={t.title}
+        image={t.image_url}
+        subtitle={t.description}
+        meta={fmtDate(t.transport_date)}
+        badge={t.category}
+        planStatus={t.plan_status}
+        onStatusChange={editable ? (st) => changeStatus("transports", t.id, t.title, st) : undefined}
+        cost={fmt(t.cost_ron)}
+        perPerson={ppLabel(t.cost_ron, t.assignments, participants, cur)}
+        info={assignmentLine(t.assignments, "car", cur)}
+        paidInfo={paidLine(t.payers, cur)}
+        original={originalLine(t, cur)}
+        updated={updatedLabel(t.updated_by, t.updated_at)}
+        onOpen={editable && (() => openEdit("transports", t))}
+        onSwipeLeft={editable && (() => requestDelete("transports", t.id, t.title))}
+      />
+    </Reveal>
+  ));
+  const activitiesGrid = visActivities.map((a, i) => (
+    <Reveal key={a.id} delay={i * 40} className="mb-3 break-inside-avoid">
+      <ItemCard
+        title={a.title}
+        image={a.image_url}
+        photoSlot={
+          editable ? (
+            <PhotoSlot
+              onUploaded={uploadPhoto("activities", a.id, a.title)}
+              label="Add photo"
+              hint="click or drop"
+            />
+          ) : undefined
+        }
+        subtitle={a.description}
+        meta={fmtDate(a.activity_date)}
+        badge={a.category}
+        planStatus={a.plan_status}
+        onStatusChange={editable ? (st) => changeStatus("activities", a.id, a.title, st) : undefined}
+        cost={fmt(a.cost_ron)}
+        perPerson={ppLabel(a.cost_ron, a.assignments, participants, cur)}
+        info={assignmentLine(a.assignments, "pin", cur)}
+        paidInfo={paidLine(a.payers, cur)}
+        original={originalLine(a, cur)}
+        updated={updatedLabel(a.updated_by, a.updated_at)}
+        onOpen={editable && (() => openEdit("activities", a))}
+        onSwipeLeft={editable && (() => requestDelete("activities", a.id, a.title))}
+      />
+    </Reveal>
+  ));
+
+  const kindTabs: {
+    kind: Kind;
+    title: string;
+    icon: ReactNode;
+    /** Glyph name for the EmptyState illustration of this tab. */
+    iconKey: IconName;
+    /** Caption for the empty placeholder, e.g. "No flights yet". */
+    emptyTitle: string;
+    color: string;
+    count: number;
+    total: string;
+    onAdd: () => void;
+    grid: ReactNode;
+  }[] = [
+    {
+      kind: "accommodations",
+      title: "Accommodations",
+      icon: <Icon name="bed" />,
+      iconKey: "bed",
+      emptyTitle: "No stays yet",
+      color: TIMELINE_STYLE.checkin.color,
+      count: visAccommodations.length,
+      total: fmt(totals.acc),
+      onAdd: () => openAdd("accommodations"),
+      grid: staysGrid,
+    },
+    {
+      kind: "flights",
+      title: "Flights",
+      icon: <Icon name="plane" />,
+      iconKey: "plane",
+      emptyTitle: "No flights yet",
+      color: TIMELINE_STYLE.flight.color,
+      count: visFlights.length,
+      total: fmt(totals.fl),
+      onAdd: () => openAdd("flights"),
+      grid: flightsGrid,
+    },
+    {
+      kind: "transports",
+      title: "Transports",
+      icon: <Icon name="car" />,
+      iconKey: "car",
+      emptyTitle: "No transports yet",
+      color: TIMELINE_STYLE.transport.color,
+      count: visTransports.length,
+      total: fmt(totals.tr),
+      onAdd: () => openAdd("transports"),
+      grid: transportsGrid,
+    },
+    {
+      kind: "activities",
+      title: "Activities & extras",
+      icon: <Icon name="pin" />,
+      iconKey: "pin",
+      emptyTitle: "No activities yet",
+      color: TIMELINE_STYLE.activity.color,
+      count: visActivities.length,
+      total: fmt(totals.act),
+      onAdd: () => openAdd("activities"),
+      grid: activitiesGrid,
+    },
+  ];
+
+  /** Shared caption for empty tabs/sections: distinguishes "truly empty"
+   *  from "hidden by the draft/confirmed filter". */
+  const emptyHint = (
+    statusFilter !== "all"
+      ? `Nothing matches the ${statusFilter} filter — switch it back to “all” above.`
+      : editable
+        ? "Use “+ Add” to create the first one."
+        : "Nothing has been added to this trip yet."
+  );
+  const emptyFor = (kind: Kind) =>
+    emptyStateFor(kindTabs.find((t) => t.kind === kind)!);
+  const emptyStateFor = (t: (typeof kindTabs)[number]) => (
+    <EmptyState
+      icon={t.iconKey}
+      color={t.color}
+      title={t.emptyTitle}
+      hint={emptyHint}
+      action={
+        editable ? (
+          <Button size="sm" variant="secondary" onPress={t.onAdd}>
+            + Add
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -462,6 +666,86 @@ export default function CostsPage() {
         </Reveal>
       )}
 
+      {isDesktop ? (
+        /* Desktop: one tab per cost kind — the panels reuse the exact grids
+           the mobile accordions render (kindTabs above). */
+        <SharedElementTransition>
+        <Tabs
+          selectedKey={activeKind}
+          onSelectionChange={(key) => setActiveKind(String(key) as Kind)}
+        >
+          <Tabs.ListContainer className="overflow-x-auto">
+            <Tabs.List>
+              {kindTabs.map((t) => (
+                <Tabs.Tab
+                  key={t.kind}
+                  id={t.kind}
+                  className="whitespace-nowrap"
+                  // Selected tab: rounded capsule tinted with this kind's
+                  // icon colour, so the active section keeps its identity.
+                  style={
+                    activeKind === t.kind
+                      ? {
+                          backgroundColor: `${t.color}26`,
+                          color: t.color,
+                          borderRadius: "0.75rem",
+                          boxShadow: `inset 0 0 0 1px ${t.color}40`,
+                        }
+                      : undefined
+                  }
+                >
+                  <span className="mr-1.5" style={{ color: t.color }}>
+                    {t.icon}
+                  </span>
+                  {t.title}
+                  <span
+                    className={`ml-2 rounded-full px-2 py-0.5 text-xs ${
+                      activeKind === t.kind ? "" : "bg-foreground/8 text-muted"
+                    }`}
+                    style={
+                      activeKind === t.kind
+                        ? { backgroundColor: `${t.color}1f`, color: t.color }
+                        : undefined
+                    }
+                  >
+                    {t.count}
+                  </span>
+                </Tabs.Tab>
+              ))}
+              <Tabs.Indicator />
+            </Tabs.List>
+          </Tabs.ListContainer>
+          {kindTabs.map((t) => (
+            <Tabs.Panel key={t.kind} id={t.kind} className="mt-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <span
+                  className="font-display text-lg font-semibold"
+                  style={{ color: t.color }}
+                >
+                  {t.icon} {t.title}
+                </span>
+                <span className="flex items-center gap-3">
+                  <span className="font-display text-base font-bold">{t.total}</span>
+                  {editable && (
+                    <Button size="sm" variant="secondary" onPress={t.onAdd}>
+                      + Add
+                    </Button>
+                  )}
+                </span>
+              </div>
+              {t.count === 0 ? (
+                /* Empty tab: illustrated placeholder instead of a blank panel */
+                emptyStateFor(t)
+              ) : (
+                /* Masonry: CSS columns keep each card at its natural height */
+                <div className="columns-1 gap-3 md:columns-2 xl:columns-3">{t.grid}</div>
+              )}
+            </Tabs.Panel>
+          ))}
+        </Tabs>
+        </SharedElementTransition>
+      ) : (
+        <div className="flex flex-col gap-6">
       {/* Accommodations */}
       <Section
         canEdit={editable}
@@ -472,36 +756,7 @@ export default function CostsPage() {
         total={fmt(totals.acc)}
         onAdd={() => openAdd("accommodations")}
       >
-        {visAccommodations.map((a, i) => (
-          <Reveal key={a.id} delay={i * 40} className="mb-3 break-inside-avoid">
-            <ItemCard
-              title={a.name}
-              image={a.image_url}
-              photoSlot={
-                editable ? (
-                  <PhotoSlot
-                    onUploaded={uploadPhoto("accommodations", a.id, a.name)}
-                    label="Add photo"
-                    hint="click or drop"
-                  />
-                ) : undefined
-              }
-              subtitle={a.location}
-              meta={`${fmtDate(a.check_in)} → ${fmtDate(a.check_out)}`}
-              badge={`${a.nights} ${a.nights === 1 ? "night" : "nights"}`}
-              planStatus={a.plan_status}
-              onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, a.name, st) : undefined}
-              cost={fmt(a.cost_ron)}
-              perPerson={ppLabel(a.cost_ron, a.assignments, participants, cur)}
-              info={assignmentLine(a.assignments, "bed", cur)}
-              paidInfo={paidLine(a.payers, cur)}
-              original={originalLine(a, cur)}
-              updated={updatedLabel(a.updated_by, a.updated_at)}
-              onOpen={editable && (() => openEdit("accommodations", a))}
-              onSwipeLeft={editable && (() => requestDelete("accommodations", a.id, a.name))}
-            />
-          </Reveal>
-        ))}
+        {visAccommodations.length === 0 ? emptyFor("accommodations") : staysGrid}
       </Section>
 
       {/* Flights */}
@@ -514,27 +769,7 @@ export default function CostsPage() {
         total={fmt(totals.fl)}
         onAdd={() => openAdd("flights")}
       >
-        {visFlights.map((f, i) => (
-          <Reveal key={f.id} delay={i * 40} className="mb-3 break-inside-avoid">
-            <ItemCard
-              title={`${f.code} · ${f.airline}`}
-              image={f.image_url}
-              subtitle={`Ref ${f.booking_ref}`}
-              meta={f.route}
-              badge={fmtDate(f.flight_date)}
-              planStatus={f.plan_status}
-              onStatusChange={editable ? (st) => changeStatus("flights", f.id, `${f.code} ${f.airline}`.trim(), st) : undefined}
-              cost={fmt(f.cost_ron)}
-              perPerson={ppLabel(f.cost_ron, f.assignments, participants, cur)}
-              info={assignmentLine(f.assignments, "plane", cur)}
-              paidInfo={paidLine(f.payers, cur)}
-              original={originalLine(f, cur)}
-              updated={updatedLabel(f.updated_by, f.updated_at)}
-              onOpen={editable && (() => openEdit("flights", f))}
-              onSwipeLeft={editable && (() => requestDelete("flights", f.id, f.route || f.airline || f.code || "Flight"))}
-            />
-          </Reveal>
-        ))}
+        {visFlights.length === 0 ? emptyFor("flights") : flightsGrid}
       </Section>
 
       {/* Transports (car rental, taxis, ferries, trains…) */}
@@ -547,27 +782,7 @@ export default function CostsPage() {
         total={fmt(totals.tr)}
         onAdd={() => openAdd("transports")}
       >
-        {visTransports.map((t, i) => (
-          <Reveal key={t.id} delay={i * 40} className="mb-3 break-inside-avoid">
-            <ItemCard
-              title={t.title}
-              image={t.image_url}
-              subtitle={t.description}
-              meta={fmtDate(t.transport_date)}
-              badge={t.category}
-              planStatus={t.plan_status}
-              onStatusChange={editable ? (st) => changeStatus("transports", t.id, t.title, st) : undefined}
-              cost={fmt(t.cost_ron)}
-              perPerson={ppLabel(t.cost_ron, t.assignments, participants, cur)}
-              info={assignmentLine(t.assignments, "car", cur)}
-              paidInfo={paidLine(t.payers, cur)}
-              original={originalLine(t, cur)}
-              updated={updatedLabel(t.updated_by, t.updated_at)}
-              onOpen={editable && (() => openEdit("transports", t))}
-              onSwipeLeft={editable && (() => requestDelete("transports", t.id, t.title))}
-            />
-          </Reveal>
-        ))}
+        {visTransports.length === 0 ? emptyFor("transports") : transportsGrid}
       </Section>
 
       {/* Activities */}
@@ -580,37 +795,10 @@ export default function CostsPage() {
         total={fmt(totals.act)}
         onAdd={() => openAdd("activities")}
       >
-        {visActivities.map((a, i) => (
-          <Reveal key={a.id} delay={i * 40} className="mb-3 break-inside-avoid">
-            <ItemCard
-              title={a.title}
-              image={a.image_url}
-              photoSlot={
-                editable ? (
-                  <PhotoSlot
-                    onUploaded={uploadPhoto("activities", a.id, a.title)}
-                    label="Add photo"
-                    hint="click or drop"
-                  />
-                ) : undefined
-              }
-              subtitle={a.description}
-              meta={fmtDate(a.activity_date)}
-              badge={a.category}
-              planStatus={a.plan_status}
-              onStatusChange={editable ? (st) => changeStatus("activities", a.id, a.title, st) : undefined}
-              cost={fmt(a.cost_ron)}
-              perPerson={ppLabel(a.cost_ron, a.assignments, participants, cur)}
-              info={assignmentLine(a.assignments, "pin", cur)}
-              paidInfo={paidLine(a.payers, cur)}
-              original={originalLine(a, cur)}
-              updated={updatedLabel(a.updated_by, a.updated_at)}
-              onOpen={editable && (() => openEdit("activities", a))}
-              onSwipeLeft={editable && (() => requestDelete("activities", a.id, a.title))}
-            />
-          </Reveal>
-        ))}
+        {visActivities.length === 0 ? emptyFor("activities") : activitiesGrid}
       </Section>
+        </div>
+      )}
 
       <EditorModal
         state={modalState}
