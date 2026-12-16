@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useTrip } from "@/lib/trip";
 import { onAssistantSeed } from "@/lib/assistantBus";
+import { parseFlightRefs } from "@/lib/flightArc";
 import { setPendingFocus } from "@/lib/focusBus";
 import { useRates, convert } from "@/lib/rates";
 import { Icon, type IconName } from "@/components/Icon";
@@ -420,6 +421,27 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         )
       );
       try {
+        // A flight without BOTH endpoints is useless to the map (no arc can
+        // be drawn) and to the itinerary — prompt for the missing airport
+        // instead of saving an incomplete booking.
+        if (p.entity === "flights" && p.action !== "delete") {
+          const route = String((p.fields as Record<string, unknown>)?.route ?? "").trim();
+          const refs = parseFlightRefs(route).filter((r) => r.code || r.name);
+          if (refs.length < 2) {
+            setMessages((m) =>
+              m.map((mm, i) =>
+                i === msgIdx && mm.applied
+                  ? { ...mm, applied: mm.applied.map((s, j) => (j === pIdx ? "idle" : s)) }
+                  : mm
+              )
+            );
+            setError(
+              `"${p.label || "This flight"}" is missing its departure or destination. ` +
+                `Tell me which airport (name or code) and I'll add it.`
+            );
+            return;
+          }
+        }
         const path = `/trips/${slug}/${p.entity}`;
         const payload = toApiPayload(p, trip?.currency || "RON", rates?.rates);
         // Fill a missing photo in priority order: a photo the user attached

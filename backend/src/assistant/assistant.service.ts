@@ -75,6 +75,7 @@ Routing rules:
 - A rental car, airport transfer, ferry or train ride is a transport, not an activity.
 - Anything you cannot clearly classify (extras, fees, generic plans) is an activity with category "other".
 - dep_sched/arr_sched are only for manually corrected flight times; leave them empty for normal bookings.
+- A flight route must contain BOTH endpoints as IATA codes, "ORIGIN-DEST" (e.g. "OTP-EDI"). Infer them from the flight number/airline only when you are confident about that specific route. When either airport is genuinely unknown from the booking, do NOT propose the flight — ask the user in "reply" which airport it leaves from / arrives at, and wait for the answer.
 
 Rules:
 - The conversation history comes as earlier messages — use it to resolve follow-ups ("make it two nights", "change the hotel to X", "also add the transfer") and never ask again for information already given.
