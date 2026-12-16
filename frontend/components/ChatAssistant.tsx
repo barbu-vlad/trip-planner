@@ -284,6 +284,19 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     if (open) endRef.current?.scrollIntoView({ block: "end" });
   }, [messages, busy, open]);
 
+  // Mobile: the panel is full-screen, so freeze the page behind it while it
+  // is open (same body-overflow approach as the shell drawer). Desktop keeps
+  // the floating card, which doesn't need the lock.
+  useEffect(() => {
+    if (!open) return;
+    if (!window.matchMedia("(max-width: 639px)").matches) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [open]);
+
   // The trip map / shared-photo flow can seed this assistant (e.g. "Add
   // activity here" or "create an item from this photo"): open the panel with
   // the message (and any attached photo) ready in the input so the user only
@@ -534,13 +547,12 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         )}
       </button>
 
-      {/* Panel — on mobile a bottom sheet anchored to the screen edge: it
-          covers the floating dock (z-40) and the toggle button, so nothing
-          pokes out from under it; the header × closes it. From sm: up it's
-          the classic floating card above the corner button. */}
+      {/* Panel — on mobile a full-screen sheet (background scroll is locked
+          while it's open, see the effect above); the header × closes it.
+          From sm: up it's the classic floating card above the corner button. */}
       {open && (
         <div
-          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-3xl border border-foreground/15 bg-background/95 shadow-2xl backdrop-blur-xl sm:inset-x-auto sm:bottom-24 sm:right-5 sm:max-h-[82vh] sm:w-[min(30rem,calc(100vw-2.5rem))] sm:rounded-3xl"
+          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)] sm:inset-x-auto sm:bottom-24 sm:right-5 sm:top-auto sm:max-h-[82vh] sm:w-[min(30rem,calc(100vw-2.5rem))] sm:rounded-3xl sm:border sm:border-foreground/15 sm:bg-background/95 sm:shadow-2xl sm:backdrop-blur-xl"
           style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
           role="dialog"
           aria-label="Booking assistant"
