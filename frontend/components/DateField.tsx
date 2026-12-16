@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Calendar, DatePicker, Label } from "@heroui/react";
+import { parseDate } from "@internationalized/date";
 import { Icon } from "@/components/Icon";
 
 /**
@@ -12,21 +13,14 @@ import { Icon } from "@/components/Icon";
  * validated HH:MM field beside the calendar trigger).
  */
 
-/** react-aria DateValue (string or CalendarDate-like) → "YYYY-MM-DD". */
+/** A DatePicker-emitted DateValue (CalendarDate/CalendarDateTime/string) → "YYYY-MM-DD". */
 function toISODate(v: unknown): string {
   if (!v) return "";
   if (typeof v === "string") return v.slice(0, 10);
-  const o = v as {
-    getFullYear?: () => number;
-    getMonth?: () => number;
-    getDate?: () => number;
-  };
-  const y = o.getFullYear?.();
-  const m = o.getMonth?.();
-  const d = o.getDate?.();
-  if (y != null && m != null && d != null) {
+  const o = v as { year?: number; month?: number; day?: number };
+  if (o.year != null && o.month != null && o.day != null) {
     const p = (n: number) => String(n).padStart(2, "0");
-    return `${y}-${p(m + 1)}-${p(d)}`;
+    return `${String(o.year).padStart(4, "0")}-${p(o.month)}-${p(o.day)}`;
   }
   return "";
 }
@@ -83,7 +77,10 @@ export function DateField({
       <Label>{label}</Label>
       <div className="flex flex-wrap items-center gap-2">
         <DatePicker
-          value={(datePart || null) as never}
+          // @internationalized/date's CalendarDate — the state hook needs a
+          // real object (it calls value.toDate() and `'hour' in value`),
+          // a raw string crashes the whole editor.
+          value={datePart ? parseDate(datePart) : null}
           onChange={(v) => {
             const d = toISODate(v);
             if (!d) return;

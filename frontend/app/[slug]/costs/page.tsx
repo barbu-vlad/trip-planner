@@ -1526,14 +1526,18 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             Duration is UI-only ("hh:mm") — parsed into
                             duration_min on save. */}
                         <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
-                          <TextField value={form.dep_sched ?? ""} onChange={setValue("dep_sched")}>
-                            <Label>Departs</Label>
-                            <Input type="datetime-local" />
-                          </TextField>
-                          <TextField value={form.arr_sched ?? ""} onChange={setValue("arr_sched")}>
-                            <Label>Arrives</Label>
-                            <Input type="datetime-local" />
-                          </TextField>
+                          <DateField
+                            label="Departs"
+                            withTime
+                            value={form.dep_sched ?? ""}
+                            onChange={setValue("dep_sched")}
+                          />
+                          <DateField
+                            label="Arrives"
+                            withTime
+                            value={form.arr_sched ?? ""}
+                            onChange={setValue("arr_sched")}
+                          />
                           <TextField value={form.duration_hm ?? ""} onChange={setValue("duration_hm")}>
                             <Label>Duration</Label>
                             <Input inputMode="numeric" placeholder="03:45" />
