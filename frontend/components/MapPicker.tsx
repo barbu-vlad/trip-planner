@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Input, Label, Spinner, TextField } from "@heroui/react";
-import { faSvg } from "./Icon";
+import { Label } from "@heroui/react";
+import { Icon, faSvg } from "./Icon";
 
 export interface LatLng {
   lat: number;
@@ -31,6 +31,14 @@ interface MapPickerProps {
 // automatically, which satisfies their usage policy for light interactive use.
 const NOMINATIM = "https://nominatim.openstreetmap.org/search";
 
+/** One geocoded place — same shape the map view's search uses. */
+interface PlaceHit {
+  name: string;
+  detail: string;
+  lat: number;
+  lng: number;
+}
+
 const markerIcon = (bg: string) =>
   L.divIcon({
     className: "",
@@ -55,10 +63,15 @@ export default function MapPicker({
   const markerRef = useRef<L.Marker | null>(null);
   const pendingRef = useRef<L.Marker | null>(null);
   const savedRef = useRef<L.Marker | null>(null);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<NominatimResult[]>([]);
+
+  /* ---------- Place search — same pattern as the map view ---------- */
+  const [searchQ, setSearchQ] = useState("");
+  const [hits, setHits] = useState<PlaceHit[]>([]);
   const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  /** Guards against out-of-order debounced Nominatim responses. */
+  const searchSeqRef = useRef(0);
+
   // A candidate position from a map click / marker drag — NOT committed
   // until the user confirms. The saved value stays untouched meanwhile.
   const [pending, setPending] = useState<LatLng | null>(null);
@@ -176,39 +189,57 @@ export default function MapPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialValue?.lat, initialValue?.lng, value?.lat, value?.lng, pending?.lat, pending?.lng]);
 
-  const commit = (point: LatLng, recenter: boolean) => {
+  /* ---------- Debounced geocoding (same as the map view) ---------- */
+  useEffect(() => {
+    const q = searchQ.trim();
+    if (q.length < 3) {
+      setHits([]);
+      setSearching(false);
+      return;
+    }
+    const seq = ++searchSeqRef.current;
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `${NOMINATIM}?format=jsonv2&limit=6&q=${encodeURIComponent(q)}`,
+          { headers: { "Accept-Language": "en,ro" } }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: unknown[] = await res.json();
+        if (seq !== searchSeqRef.current) return; // a newer query won
+        setHits(
+          (data as Record<string, unknown>[])
+            .filter((r) => r && r.lat != null && r.lon != null)
+            .map((r) => ({
+              name: String(r.name || String(r.display_name || "").split(",")[0] || "Place"),
+              detail: String(r.display_name || ""),
+              lat: Number(r.lat),
+              lng: Number(r.lon),
+            }))
+        );
+      } catch {
+        if (seq === searchSeqRef.current) setHits([]);
+      } finally {
+        if (seq === searchSeqRef.current) setSearching(false);
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [searchQ]);
+
+  const commit = (point: LatLng) => {
     onChange(point);
     setPending(null);
-    if (recenter && mapRef.current) {
-      mapRef.current.setView([point.lat, point.lng], Math.max(mapRef.current.getZoom(), 12));
-    }
   };
 
-  const runSearch = async () => {
-    const q = query.trim();
-    if (!q) return;
-    setSearching(true);
-    setSearchError(null);
-    setResults([]);
-    try {
-      const url = `${NOMINATIM}?format=jsonv2&limit=6&q=${encodeURIComponent(q)}`;
-      const res = await fetch(url, { headers: { Accept: "application/json" } });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: NominatimResult[] = await res.json();
-      setResults(data);
-      if (data.length === 0) setSearchError("No matches found.");
-    } catch {
-      setSearchError("Search failed — try again.");
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const pickResult = (r: NominatimResult) => {
-    // An explicit list pick is a deliberate choice — commit it right away.
-    commit({ lat: parseFloat(r.lat), lng: parseFloat(r.lon) }, true);
-    setResults([]);
-    setQuery(r.display_name.split(",")[0]);
+  /** Search result picked: an explicit choice — commit it and fly there. */
+  const chooseHit = (h: PlaceHit) => {
+    commit({ lat: h.lat, lng: h.lng });
+    setSearchOpen(false);
+    setHits([]);
+    setSearchQ(h.name);
+    const map = mapRef.current;
+    if (map) map.flyTo([h.lat, h.lng], Math.max(map.getZoom(), 14), { duration: 0.8 });
   };
 
   const drifted =
@@ -218,48 +249,64 @@ export default function MapPicker({
     <div className="flex flex-col gap-2">
       <Label>{label}</Label>
 
-      <div className="flex gap-2">
-        <TextField
-          value={query}
-          onChange={(v) => setQuery(String(v ?? ""))}
+      {/* Search field + results dropdown — mirrors the map view's search. */}
+      <div className="relative">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (hits.length) chooseHit(hits[0]);
+          }}
+          className="flex items-center gap-2 rounded-2xl border border-foreground/15 bg-background px-3 py-2 shadow-sm focus-within:border-accent/50"
         >
-          <Input
-            placeholder="Search a place (e.g. Fort William)…"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                runSearch();
-              }
+          <Icon name="compass" className="shrink-0 text-muted" />
+          <input
+            value={searchQ}
+            onChange={(e) => {
+              setSearchQ(e.target.value);
+              setSearchOpen(true);
             }}
+            onFocus={() => setSearchOpen(true)}
+            placeholder="Search a place (e.g. Fort William)…"
+            aria-label="Search places"
+            className="w-full bg-transparent text-sm outline-none placeholder:text-muted"
           />
-        </TextField>
-        <button
-          type="button"
-          onClick={runSearch}
-          disabled={searching}
-          className="shrink-0 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
-        >
-          {searching ? <Spinner size="sm" /> : "Search"}
-        </button>
-      </div>
-
-      {searchError && <p className="text-xs text-danger">{searchError}</p>}
-
-      {results.length > 0 && (
-        <ul className="max-h-44 overflow-auto rounded-lg border border-default-200 bg-content1 text-sm">
-          {results.map((r, i) => (
-            <li key={i}>
+          {searchQ && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setSearchQ("");
+                setHits([]);
+                setSearchOpen(false);
+              }}
+              className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground/10 text-[11px] text-muted hover:bg-foreground/20"
+            >
+              ×
+            </button>
+          )}
+        </form>
+        {searchOpen && (searching || hits.length > 0 || searchQ.trim().length >= 3) && (
+          <div className="absolute left-0 right-0 top-full z-20 mt-2 overflow-hidden rounded-2xl border border-foreground/15 bg-background shadow-lg">
+            {searching && !hits.length && (
+              <div className="px-3 py-2 text-xs text-muted">Searching…</div>
+            )}
+            {!searching && !hits.length && searchQ.trim().length >= 3 && (
+              <div className="px-3 py-2 text-xs text-muted">No places found</div>
+            )}
+            {hits.map((h, i) => (
               <button
+                key={`${h.lat},${h.lng},${i}`}
                 type="button"
-                onClick={() => pickResult(r)}
-                className="block w-full px-3 py-2 text-left hover:bg-default-100"
+                onClick={() => chooseHit(h)}
+                className="block w-full cursor-pointer px-3 py-2 text-left transition-colors hover:bg-foreground/8"
               >
-                {r.display_name}
+                <span className="block truncate text-sm font-medium">{h.name}</span>
+                <span className="block truncate text-xs text-muted">{h.detail}</span>
               </button>
-            </li>
-          ))}
-        </ul>
-      )}
+            ))}
+          </div>
+        )}
+      </div>
 
       <div
         ref={mapEl}
@@ -280,15 +327,15 @@ export default function MapPicker({
           <span className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => commit(pending, false)}
-              className="rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white transition hover:bg-amber-700"
+              onClick={() => commit(pending)}
+              className="cursor-pointer rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white transition hover:bg-amber-700"
             >
               Move pin
             </button>
             <button
               type="button"
               onClick={() => setPending(null)}
-              className="rounded-md border border-foreground/15 px-2.5 py-1 transition hover:bg-foreground/5"
+              className="cursor-pointer rounded-md border border-foreground/15 px-2.5 py-1 transition hover:bg-foreground/5"
             >
               Keep current
             </button>
@@ -310,7 +357,7 @@ export default function MapPicker({
                 onChange(initialValue);
                 setPending(null);
               }}
-              className="text-accent hover:underline"
+              className="cursor-pointer text-accent hover:underline"
             >
               Revert to saved
             </button>
@@ -322,7 +369,7 @@ export default function MapPicker({
                 onChange(null);
                 setPending(null);
               }}
-              className="text-danger hover:underline"
+              className="cursor-pointer text-danger hover:underline"
             >
               Clear
             </button>
@@ -331,10 +378,4 @@ export default function MapPicker({
       </div>
     </div>
   );
-}
-
-interface NominatimResult {
-  display_name: string;
-  lat: string;
-  lon: string;
 }
