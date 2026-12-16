@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Modal, useOverlayState } from "@heroui/react";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -13,36 +13,55 @@ const isIOS = () =>
   (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
+/** Already running as an installed app? Then there is nothing to install. */
+const isStandalone = () =>
+  typeof window !== "undefined" &&
+  (window.matchMedia("(display-mode: standalone)").matches ||
+    // iOS Safari exposes navigator.standalone (non-standard).
+    (navigator as unknown as { standalone?: boolean }).standalone === true);
+
+/**
+ * Nudges visitors to install the site as a PWA.
+ *
+ * Chrome/Edge fire `beforeinstallprompt` once the app is installable; we
+ * hold that event and open a modal a few seconds after load with an
+ * "Install" button that re-triggers the native prompt. iOS has no such
+ * event, so there we show manual Share → Add to Home Screen instructions.
+ * Dismissing sets a permanent localStorage flag so we never nag twice.
+ */
 export default function InstallPrompt() {
-  const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
+  // Ref, not state: the deferred event must be readable from the timer
+  // closure without re-running the effect (a stale state capture used to
+  // keep the modal from ever opening on Chrome/Android).
+  const deferredRef = useRef<BeforeInstallPromptEvent | null>(null);
   const [ios, setIos] = useState(false);
   const [open, setOpen] = useState(false);
 
   const state = useOverlayState({ isOpen: open, onOpenChange: setOpen });
 
   useEffect(() => {
+    // Installed already / dismissed forever → never show.
+    if (isStandalone() || localStorage.getItem("pwa-dismissed") === "1") return;
+
     setIos(isIOS());
 
     const onPrompt = (e: Event) => {
       e.preventDefault();
-      setDeferred(e as BeforeInstallPromptEvent);
+      deferredRef.current = e as BeforeInstallPromptEvent;
     };
     window.addEventListener("beforeinstallprompt", onPrompt);
 
+    // Give Chrome a moment to fire beforeinstallprompt, then decide:
+    // show only when there is something actionable (native event or iOS
+    // instructions) — browsers that never offer installation stay quiet.
     const timer = setTimeout(() => {
-      if (
-        localStorage.getItem("pwa-dismissed") !== "1" &&
-        (deferred || isIOS())
-      ) {
-        setOpen(true);
-      }
+      if (deferredRef.current || isIOS()) setOpen(true);
     }, 3500);
 
     return () => {
       window.removeEventListener("beforeinstallprompt", onPrompt);
       clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const close = () => {
@@ -51,10 +70,19 @@ export default function InstallPrompt() {
   };
 
   const install = async () => {
-    if (deferred) {
-      await deferred.prompt();
-      const { outcome } = await deferred.userChoice;
-      if (outcome === "accepted") close();
+    const deferred = deferredRef.current;
+    if (!deferred) return;
+    await deferred.prompt();
+    const { outcome } = await deferred.userChoice;
+    deferredRef.current = null;
+    if (outcome === "accepted") {
+      // Installed — the flag keeps the modal away for good.
+      localStorage.setItem("pwa-dismissed", "1");
+      setOpen(false);
+    } else {
+      // Native prompt declined: close quietly but let a later visit try
+      // again (the permanent flag is reserved for "Not now").
+      setOpen(false);
     }
   };
 
