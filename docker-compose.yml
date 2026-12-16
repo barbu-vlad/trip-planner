@@ -94,6 +94,11 @@ services:
         # time: set this before the first build — changing it later requires
         # rebuilding the web image.
         NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}"
+        # Absolute share-target URL baked into the PWA manifest at build
+        # time, e.g. https://trip.isabar.org/share-target. Android needs an
+        # absolute URL to register the app as a share destination. Optional:
+        # empty keeps the relative "/share-target" (local dev).
+        SHARE_TARGET_URL: "${SHARE_TARGET_URL:-}"
     restart: unless-stopped
     ports:
       - "3030:3000"

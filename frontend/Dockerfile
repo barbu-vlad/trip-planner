@@ -5,10 +5,16 @@ WORKDIR /app
 # (docker-compose passes it from the deployment environment).
 ARG NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+# Absolute share-target URL (e.g. https://trip.isabar.org/share-target);
+# empty = keep the manifest's relative action (local dev). Patcher:
+# scripts/set-share-target.mjs — Android only registers PWA share
+# destinations reliably with an absolute action URL.
+ARG SHARE_TARGET_URL
+ENV SHARE_TARGET_URL=$SHARE_TARGET_URL
 COPY package*.json ./
 RUN npm install
 COPY . .
-RUN npm run build
+RUN npm run build && node scripts/set-share-target.mjs
 
 # --- Run stage ---
 FROM node:20-alpine
