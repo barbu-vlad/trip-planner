@@ -6,7 +6,7 @@ import "leaflet/dist/leaflet.css";
 import { Card } from "@heroui/react";
 import { Skeleton } from "@/components/Skeleton";
 import { useTripData } from "../lib/useTripData";
-import { api } from "@/lib/api";
+import { api, API_BASE } from "@/lib/api";
 import { StatusFilterChips } from "./StatusFilterChips";
 import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import { fmtDate, money, tripDateLabel } from "../lib/types";
@@ -94,7 +94,7 @@ interface NearbyPoi {
   distKm: number;
 }
 
-/** Map an OSM tag set to a friendly POI label, or null to ignore the node. */
+/** Map an OSM tag set to a friendly POI label, or null to ignore the element. */
 function poiLabel(tags: Record<string, string | undefined>): string | null {
   if (tags.tourism && tags.tourism !== "yes") {
     const t = tags.tourism.replaceAll("_", " ");
@@ -105,36 +105,92 @@ function poiLabel(tags: Record<string, string | undefined>): string | null {
     return t.charAt(0).toUpperCase() + t.slice(1);
   }
   if (tags.leisure === "park") return "Park";
+  if (tags.leisure === "garden") return "Garden";
   if (tags.natural === "peak") return "Peak";
   if (tags.natural === "beach") return "Beach";
   if (tags.amenity === "theatre") return "Theatre";
   if (tags.amenity === "cinema") return "Cinema";
+  if (tags.amenity === "airport" || tags.aeroway === "aerodrome") return "Airport";
+  if (tags.amenity === "place_of_worship") {
+    if (tags.religion === "christian") return "Church";
+    if (tags.religion === "muslim") return "Mosque";
+    if (tags.religion === "jewish") return "Synagogue";
+    return "Place of worship";
+  }
   return null;
 }
 
-/** Overpass endpoints, tried in order — the main instance rate-limits
- *  aggressively (502s), so a failing request falls back to the mirror. */
+/** Direct Overpass endpoints, used only when the backend /api/nearby proxy
+ *  is unavailable. The main instance runs hot and 502s under load; the
+ *  fallbacks are best-effort (kumi has been down at times). Note: some
+ *  "public" instances answer 200 with an error page or an empty dataset —
+ *  parseNearbyPois/fetch treat malformed JSON as failure, and an empty
+ *  result from a broken instance is indistinguishable from "nothing here",
+ *  which is why the backend proxy (with retries) is the primary path. */
 const OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
 ];
 
+/** The Overpass query for notable POIs within `radius` metres of (lat, lng).
+ *  `nwr` (nodes + ways + relations) matters: parks, airports and buildings
+ *  are often mapped as areas (ways), so a nodes-only scan misses them;
+ *  `out center` then provides representative coordinates for all three
+ *  element types. */
+function nearbyQuery(lat: number, lng: number, radius: number) {
+  const around = `around:${radius},${lat},${lng}`;
+  return (
+    `[out:json][timeout:10];(` +
+    `nwr["tourism"~"^(attraction|museum|viewpoint|artwork|gallery|zoo|theme_park|aquarium)$"](${around});` +
+    `nwr["historic"~"^(monument|castle|fort|ruins|memorial|archaeological_site|city_gate|historic_buildings)$"](${around});` +
+    `nwr["leisure"~"^(park|garden)$"](${around});` +
+    `nwr["natural"~"^(peak|beach)$"](${around});` +
+    `nwr["amenity"~"^(theatre|cinema|airport|place_of_worship)$"](${around});` +
+    `nwr["aeroway"="aerodrome"](${around});` +
+    `);out center 50;`
+  );
+}
+
+/** Human label for a search radius in metres. */
+const radiusLabel = (m: number) => (m >= 1000 ? `${m / 1000} km` : `${m} m`);
+
 /**
  * Query the Overpass API for notable OSM points of interest within `radius`
  * metres of (lat, lng), dedupe by name, sort by distance and return the top
- * five. Small radius on purpose: 2 km scans were slow and frequently 502'd.
- * Returns [] on any failure — the popup simply says "nothing found".
+ * five. Primary path: the backend /api/nearby proxy, which retries Overpass
+ * server-side (the public instance 502s under load) and caches results per
+ * ~100 m cell. Direct endpoint calls are the fallback. Resolves [] when the
+ * area really has nothing; resolves null only when every source failed
+ * (502s, downtime) so the caller can tell the two cases apart.
  */
-async function fetchNearbyPois(lat: number, lng: number, radius = 200): Promise<NearbyPoi[]> {
-  const around = `around:${radius},${lat},${lng}`;
-  const query =
-    `[out:json][timeout:10];(` +
-    `node["tourism"~"^(attraction|museum|viewpoint|artwork|gallery|zoo|theme_park|aquarium)$"](${around});` +
-    `node["historic"~"^(monument|castle|fort|ruins|memorial|archaeological_site|city_gate|historic_buildings)$"](${around});` +
-    `node["leisure"="park"](${around});` +
-    `node["natural"~"^(peak|beach)$"](${around});` +
-    `node["amenity"~"^(theatre|cinema)$"](${around});` +
-    `);out 50;`;
+async function fetchNearbyPois(lat: number, lng: number, radius = 200): Promise<NearbyPoi[] | null> {
+  // 1) Backend proxy — retries + cache live server-side.
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    const res = await fetch(
+      `${API_BASE}/api/nearby?lat=${lat}&lng=${lng}&radius=${radius}`,
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (res.ok) {
+      const json = (await res.json()) as {
+        elements?: {
+          type: string;
+          lat?: number;
+          lon?: number;
+          center?: { lat: number; lon: number };
+          tags?: Record<string, string>;
+        }[];
+      };
+      if (Array.isArray(json.elements)) return parseNearbyPois(json, lat, lng);
+    }
+  } catch {
+    /* proxy unreachable — fall through to direct Overpass */
+  }
+
+  // 2) Direct endpoint fallback.
+  const query = nearbyQuery(lat, lng, radius);
   for (const base of OVERPASS_ENDPOINTS) {
     // Hard client-side timeout — a stuck Overpass query must not leave the
     // popup on "Looking for places…" forever.
@@ -145,11 +201,14 @@ async function fetchNearbyPois(lat: number, lng: number, radius = 200): Promise<
         signal: controller.signal,
       });
       if (!res.ok) throw new Error(`overpass ${res.status}`);
+      // Broken instances answer 200 with an HTML error page — res.json()
+      // throws on those and the loop moves to the next endpoint.
       const json = (await res.json()) as {
         elements?: {
           type: string;
           lat?: number;
           lon?: number;
+          center?: { lat: number; lon: number };
           tags?: Record<string, string>;
         }[];
       };
@@ -160,26 +219,37 @@ async function fetchNearbyPois(lat: number, lng: number, radius = 200): Promise<
       clearTimeout(timer);
     }
   }
-  return [];
+  return null;
 }
 
-/** Dedupe named nodes, map to friendly labels, sort by distance, top five. */
+/** Dedupe named elements, map to friendly labels, sort by distance, top five.
+ *  Nodes carry lat/lon directly; ways/relations get their center point. */
 function parseNearbyPois(
-  json: { elements?: { type: string; lat?: number; lon?: number; tags?: Record<string, string> }[] },
+  json: {
+    elements?: {
+      type: string;
+      lat?: number;
+      lon?: number;
+      center?: { lat: number; lon: number };
+      tags?: Record<string, string>;
+    }[];
+  },
   lat: number,
   lng: number
 ): NearbyPoi[] {
   const seen = new Set<string>();
   const pois: NearbyPoi[] = [];
   for (const el of json.elements ?? []) {
-    if (el.type !== "node" || el.lat == null || el.lon == null || !el.tags) continue;
+    const la = el.lat ?? el.center?.lat;
+    const ln = el.lon ?? el.center?.lon;
+    if (la == null || ln == null || !el.tags) continue;
     const name = el.tags.name || el.tags["name:en"];
     const type = poiLabel(el.tags);
-    if (!name || !type) continue; // unnamed or uninteresting node
+    if (!name || !type) continue; // unnamed or uninteresting element
     const key = `${name.toLowerCase()}@${type}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    pois.push({ name, type, lat: el.lat, lng: el.lon, distKm: haversineKm([lat, lng], [el.lat, el.lon]) });
+    pois.push({ name, type, lat: la, lng: ln, distKm: haversineKm([lat, lng], [la, ln]) });
   }
   return pois.sort((a, b) => a.distKm - b.distKm).slice(0, 5);
 }
@@ -300,21 +370,35 @@ export default function TripMap() {
       });
 
       /* Nearby POIs: top 5 notable OSM points within 200 m, closest first.
-         Fills the [data-nearby] slot once Overpass answers; a newer click
-         (bumped seq) makes this response stale so it's dropped. */
+         If the 200 m ring is genuinely empty, widen once to 600 m before
+         giving up. Fills the [data-nearby] slot once Overpass answers; a
+         newer click (bumped seq) makes this response stale so it's dropped. */
       const seq = ++nearbySeqRef.current;
-      fetchNearbyPois(lat, lng)
-        .then((pois) => {
+      const runNearby = async (): Promise<{ pois: NearbyPoi[]; radius: number } | null> => {
+        const near = await fetchNearbyPois(lat, lng, 200);
+        if (near === null) return null; // every endpoint failed
+        if (near.length) return { pois: near, radius: 200 };
+        const wide = await fetchNearbyPois(lat, lng, 600);
+        return wide === null ? { pois: [], radius: 200 } : { pois: wide, radius: 600 };
+      };
+      runNearby()
+        .then((res) => {
           if (seq !== nearbySeqRef.current) return;
           const slot = popup.getElement()?.querySelector<HTMLElement>("[data-nearby]");
           if (!slot) return;
+          if (res === null) {
+            slot.innerHTML = `<span style="font-size:11px;opacity:.65">Nearby search unavailable.</span>`;
+            return;
+          }
+          const { pois } = res;
+          const scope = radiusLabel(res.radius);
           if (pois.length === 0) {
-            slot.innerHTML = `<span style="font-size:11px;opacity:.65">No notable places within ${NEARBY_LABEL}.</span>`;
+            slot.innerHTML = `<span style="font-size:11px;opacity:.65">No notable places within ${scope}.</span>`;
             return;
           }
           slot.style.opacity = "1";
           slot.innerHTML =
-            `<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.6">Nearby · ${NEARBY_LABEL}</div>` +
+            `<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.6">Nearby · ${scope}</div>` +
             pois
               .map(
                 (p, i) =>

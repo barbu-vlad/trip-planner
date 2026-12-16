@@ -7,6 +7,10 @@ import EditLink from "@/components/EditLink";
 import { Icon, type IconName } from "./Icon";
 import { chipTint } from "./TimelineBullet";
 
+/** Category labels are stored lowercase ("nature", "sight"…); always show
+ *  them with a capital first letter for a consistent look. */
+const capLabel = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
 /**
  * Collapsible timeline card used by the itinerary page.
  *
@@ -77,7 +81,7 @@ export function TimelineAccordion({
             style={accent ? chipTint(accent) : undefined}
             className={accent ? "border" : undefined}
           >
-            {category.label}
+            {capLabel(category.label)}
           </Chip>
         </div>
       )}
@@ -163,7 +167,7 @@ export function TimelineAccordion({
                       style={accent ? chipTint(accent) : undefined}
                       className={`mb-1 ${accent ? "border" : ""}`}
                     >
-                      {category.label}
+                      {capLabel(category.label)}
                     </Chip>
                   )}
                   <span className="block truncate font-semibold">{title}</span>

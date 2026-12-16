@@ -600,12 +600,18 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                           </div>
                           {(shown.length > 0 || descText) && (
                             <div className="grid grid-cols-2 gap-x-3 gap-y-1 px-3.5 py-2.5 text-[11px]">
-                              {shown.map(([k, v]) => (
-                                <div key={k} className="min-w-0">
-                                  <span className="text-muted">{FIELD_LABELS[k] || k.replaceAll("_", " ")}: </span>
-                                  <span className="break-words">{displayValue(v).slice(0, 60)}</span>
-                                </div>
-                              ))}
+                              {shown.map(([k, v]) => {
+                                const val = displayValue(v).slice(0, 60);
+                                // Categories are stored lowercase — show a capital.
+                                const shownVal =
+                                  k === "category" && val ? val.charAt(0).toUpperCase() + val.slice(1) : val;
+                                return (
+                                  <div key={k} className="min-w-0">
+                                    <span className="text-muted">{FIELD_LABELS[k] || k.replaceAll("_", " ")}: </span>
+                                    <span className="break-words">{shownVal}</span>
+                                  </div>
+                                );
+                              })}
                               {descText && (
                                 <div className="col-span-2 border-t border-foreground/8 pt-1.5">
                                   <span className="text-muted">Description: </span>
