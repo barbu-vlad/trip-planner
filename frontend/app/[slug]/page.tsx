@@ -51,6 +51,17 @@ type TimelineEvent = {
    *  assistant can scroll to & highlight a freshly applied suggestion. */
   entity?: string;
   itemId?: number;
+  /** Same-day sequence within the entity (drag & drop rewrites it). */
+  sortOrder?: number | null;
+};
+
+/** Date column per entity — the field drag & drop rewrites when an event
+ *  moves to another day. Accommodations are absent on purpose: their
+ *  check-in/check-out pair can't be dragged as one unit. */
+const DATE_FIELD: Record<string, string> = {
+  activities: "activity_date",
+  transports: "transport_date",
+  flights: "flight_date",
 };
 
 const NIGHT_LABEL = (n: number | null) =>
@@ -118,6 +129,63 @@ export default function ItineraryPage() {
       refresh();
     } catch {
       /* keep the previous state; the chip re-renders from the data */
+    }
+  };
+
+  // ---- Timeline drag & drop (editors only) ------------------------------
+  // Grab an event by its timeline bullet and drop it on another event of
+  // the SAME entity: within a day that rewrites the sort_order sequence,
+  // onto another day it also moves the item's date. Stays are excluded
+  // (check-in/check-out pair). The API lists items by sort_order, so the
+  // re-sequenced values are exactly what the next render shows.
+  const [dragInfo, setDragInfo] = useState<{ entity: string; itemId: number } | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+
+  const moveEvent = async (
+    source: { entity: string; itemId: number },
+    targetDayDate: string | null,
+    targetEntity: string,
+    targetItemId?: number
+  ) => {
+    if (source.entity !== targetEntity) return;
+    const field = DATE_FIELD[source.entity];
+    if (!field || !slug) return;
+    type LooseItem = { id: number; sort_order?: number | null; [k: string]: unknown };
+    const all = (
+      source.entity === "activities" ? activities
+      : source.entity === "transports" ? transports
+      : flights
+    ) as unknown as LooseItem[];
+    const item = all.find((i) => i.id === source.itemId);
+    if (!item) return;
+    // Items that will live on the target day after the move (the dragged
+    // one included), in their current visual order.
+    const onDay = (it: LooseItem) =>
+      (it.id === source.itemId ? targetDayDate : (it[field] as string | null | undefined) ?? null) === targetDayDate;
+    const others = all
+      .filter((it) => it.id !== source.itemId && onDay(it))
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id);
+    // Insert the dragged item just before the drop target (or at the end).
+    const tIdx =
+      targetItemId != null ? others.findIndex((it) => it.id === targetItemId) : -1;
+    const seq = [...others];
+    seq.splice(tIdx === -1 ? seq.length : tIdx, 0, item);
+    // Re-sequence the day (10, 20, …) and patch only what changed.
+    const updates: Promise<unknown>[] = [];
+    seq.forEach((it, idx) => {
+      const patch: Record<string, unknown> = {};
+      const newOrder = (idx + 1) * 10;
+      if (it.sort_order !== newOrder) patch.sort_order = newOrder;
+      if (it.id === source.itemId && ((it[field] as string | null | undefined) ?? null) !== targetDayDate)
+        patch[field] = targetDayDate;
+      if (Object.keys(patch).length)
+        updates.push(api.update(`/trips/${slug}/${source.entity}`, it.id, patch));
+    });
+    try {
+      await Promise.all(updates);
+      refresh();
+    } catch {
+      /* keep the previous state; the timeline re-renders from the data */
     }
   };
 
@@ -299,6 +367,7 @@ export default function ItineraryPage() {
       accent: meta.color,
       entity: "flights",
       itemId: f.id,
+      sortOrder: f.sort_order,
       node: (
         <FlightCard
           flight={f}
@@ -353,6 +422,7 @@ export default function ItineraryPage() {
       wpKey: `activity-${act.id}`,
       entity: "activities",
       itemId: act.id,
+      sortOrder: act.sort_order,
       node: (
         <ActivityCard
           activity={act}
@@ -380,6 +450,7 @@ export default function ItineraryPage() {
       wpKey: `transport-${t.id}`,
       entity: "transports",
       itemId: t.id,
+      sortOrder: t.sort_order,
       node: (
         <TransportCard
           transport={t}
@@ -392,7 +463,13 @@ export default function ItineraryPage() {
   }
 
   events.sort((x, y) => {
-    if (x.date === y.date) return x.order - y.order;
+    if (x.date === y.date) {
+      // Same day: the fixed category slot first (flight → checkout →
+      // activity → check-in → flight), then the stored sort_order — the
+      // sequence drag & drop on the timeline rewrites.
+      if (x.order !== y.order) return x.order - y.order;
+      return (x.sortOrder ?? 0) - (y.sortOrder ?? 0);
+    }
     if (!x.date) return 1;
     if (!y.date) return -1;
     return x.date.localeCompare(y.date);
@@ -625,38 +702,77 @@ export default function ItineraryPage() {
                 {day.events.length} {day.events.length === 1 ? "item" : "items"}
               </span>
             </h2>
-            {day.events.map((ev) => (
-              <div
-                key={ev.id}
-                id={ev.entity && ev.itemId != null ? `item-${ev.entity}:${ev.itemId}` : undefined}
-              >
-                {/* Driving connector between the previous stop and this card
-                    (road distance + estimated time, same OSRM data as the map) */}
-                {ev.leg && (
-                  <Reveal className="relative ml-6 flex items-center gap-1.5 pl-6 pt-1 text-xs text-muted">
-                    <span
-                      aria-hidden
-                      className="absolute -left-[5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-foreground/20"
+            {day.events.map((ev) => {
+              // Drag & drop (editors, same-entity events only): grab the
+              // timeline bullet, drop onto another card of the same entity.
+              const draggable =
+                editable && !!ev.entity && ev.itemId != null && !!DATE_FIELD[ev.entity];
+              const isDropTarget =
+                !!dragInfo && !!ev.entity && ev.entity === dragInfo.entity && dragOverId === ev.id;
+              return (
+                <div
+                  key={ev.id}
+                  id={ev.entity && ev.itemId != null ? `item-${ev.entity}:${ev.itemId}` : undefined}
+                  onDragOver={(e) => {
+                    if (isDropTarget || (dragInfo && ev.entity === dragInfo.entity)) {
+                      e.preventDefault();
+                      if (dragOverId !== ev.id) setDragOverId(ev.id);
+                    }
+                  }}
+                  onDragLeave={() => setDragOverId((v) => (v === ev.id ? null : v))}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragInfo && ev.entity && ev.itemId != null)
+                      void moveEvent(dragInfo, day.date, ev.entity, ev.itemId);
+                    setDragInfo(null);
+                    setDragOverId(null);
+                  }}
+                  className={
+                    isDropTarget
+                      ? "rounded-2xl ring-2 ring-accent/60 ring-offset-2 ring-offset-background"
+                      : undefined
+                  }
+                >
+                  {/* Driving connector between the previous stop and this card
+                      (road distance + estimated time, same OSRM data as the map) */}
+                  {ev.leg && (
+                    <Reveal className="relative ml-6 flex items-center gap-1.5 pl-6 pt-1 text-xs text-muted">
+                      <span
+                        aria-hidden
+                        className="absolute -left-[5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-foreground/20"
+                      />
+                      <Icon name="car" className="text-[10px] opacity-70" />
+                      <span className="tabular-nums">
+                        {Math.round(ev.leg.km)} km · ~{fmtDuration(ev.leg.minutes)} drive
+                      </span>
+                    </Reveal>
+                  )}
+                  <Reveal className="relative py-2 pl-6">
+                    {/* Category bullet on the rail — icon + tint = entry type;
+                        amber outline when the item is still a draft. For
+                        editors it doubles as the drag handle for reordering. */}
+                    <TimelineBullet
+                      kind={ev.kind}
+                      category={ev.category}
+                      draft={ev.status === "draft"}
+                      className="top-[18px]"
+                      draggable={draggable}
+                      title={draggable ? "Drag to reorder or move to another day" : undefined}
+                      onDragStart={(e) => {
+                        if (!draggable) return;
+                        e.dataTransfer.effectAllowed = "move";
+                        setDragInfo({ entity: ev.entity!, itemId: ev.itemId! });
+                      }}
+                      onDragEnd={() => {
+                        setDragInfo(null);
+                        setDragOverId(null);
+                      }}
                     />
-                    <Icon name="car" className="text-[10px] opacity-70" />
-                    <span className="tabular-nums">
-                      {Math.round(ev.leg.km)} km · ~{fmtDuration(ev.leg.minutes)} drive
-                    </span>
+                    {ev.node}
                   </Reveal>
-                )}
-                <Reveal className="relative py-2 pl-6">
-                  {/* Category bullet on the rail — icon + tint = entry type;
-                      amber outline when the item is still a draft. */}
-                  <TimelineBullet
-                    kind={ev.kind}
-                    category={ev.category}
-                    draft={ev.status === "draft"}
-                    className="top-[18px]"
-                  />
-                  {ev.node}
-                </Reveal>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </section>
         ))}
         {days.length === 0 && (

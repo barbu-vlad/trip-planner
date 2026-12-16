@@ -1449,7 +1449,6 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                         {field("check_in", "Check-in", "date")}
                         {field("check_out", "Check-out", "date")}
                         {field("nights", "Nights", "number")}
-                        {field("sort_order", "Sort order", "number")}
                       </>
                     )}
                     {kind === "flights" && (
@@ -1476,7 +1475,6 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                         {field("flight_date", "Date", "date")}
                         {field("dep_sched", "Departs", "datetime-local")}
                         {field("arr_sched", "Arrives", "datetime-local")}
-                        {field("sort_order", "Sort order", "number")}
                         <label className="flex items-center gap-2 text-sm text-muted sm:col-span-2">
                           <input
                             type="checkbox"
@@ -1521,7 +1519,6 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                           </Select.Popover>
                         </Select>
                         {field("transport_date", "Date", "date")}
-                        {field("sort_order", "Sort order", "number")}
                       </>
                     )}
                     {kind === "activities" && (
@@ -1893,7 +1890,7 @@ function blankForm(kind: string, item: Item | null): Record<string, string> {
   if (!item) {
     if (kind === "accommodations") Object.assign(base, { nights: "1", cost_ron: "", sort_order: "99" });
     if (kind === "flights") Object.assign(base, { cost_ron: "", sort_order: "99", sched_manual: "false" });
-    if (kind === "activities") Object.assign(base, { cost_ron: "0", category: "activity" });
+    if (kind === "activities") Object.assign(base, { cost_ron: "0", category: "activity", sort_order: "99" });
     if (kind === "transports") Object.assign(base, { cost_ron: "", category: "car", sort_order: "99" });
     return base;
   }

@@ -107,6 +107,9 @@ export class DbService implements OnModuleDestroy {
       ALTER TABLE flights ADD COLUMN IF NOT EXISTS image_url TEXT;
       ALTER TABLE activities ADD COLUMN IF NOT EXISTS image_url TEXT;
       ALTER TABLE activities ADD COLUMN IF NOT EXISTS details TEXT;
+      -- Same-day sequence, like the other entities: the itinerary's drag &
+      -- drop rewrites it (activities previously had no ordering at all).
+      ALTER TABLE activities ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0;
       -- Where the activity photo/description came from (Wikipedia/Commons),
       -- shown as a "read more" link + photo credit in the timeline accordion.
       ALTER TABLE activities ADD COLUMN IF NOT EXISTS source_url TEXT;

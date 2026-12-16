@@ -41,9 +41,11 @@ export const ENTITIES: Record<string, EntityConfig> = {
     fields: [
       "title", "description", "activity_date", "lat", "lng", "cost_ron",
       "cost_currency", "cost_original", "category", "notes", "image_url",
-      "details", "source_url", "plan_status",
+      "details", "source_url", "plan_status", "sort_order",
     ],
-    orderBy: "activity_date NULLS LAST, id",
+    // sort_order is the same-day sequence the itinerary's drag & drop
+    // rewrites — id alone left activities stuck in insertion order.
+    orderBy: "activity_date NULLS LAST, sort_order, id",
     label: (r) => r.title,
   },
   transports: {

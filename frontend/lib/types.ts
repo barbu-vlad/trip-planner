@@ -128,6 +128,8 @@ export interface Activity {
   cost_ron: number | string | null;
   category: string | null;
   notes: string | null;
+  /** Same-day sequence — the itinerary's drag & drop rewrites it. */
+  sort_order?: number | null;
   /** Photo shown in the timeline accordion (Wikipedia / Wikimedia Commons). */
   image_url?: string | null;
   /** Extended description shown in the timeline accordion. */

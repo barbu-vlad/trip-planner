@@ -83,6 +83,10 @@ export function TimelineBullet({
   category,
   draft = false,
   className = "",
+  draggable,
+  onDragStart,
+  onDragEnd,
+  title,
 }: {
   kind: TimelineKind;
   /** Sub-category of the entry (activity/transport) — picks icon + tint. */
@@ -91,14 +95,23 @@ export function TimelineBullet({
   draft?: boolean;
   /** Extra positioning classes (top offset etc.). */
   className?: string;
+  /** Timeline reordering: the bullet doubles as the drag handle. */
+  draggable?: boolean;
+  onDragStart?: (e: React.DragEvent) => void;
+  onDragEnd?: () => void;
+  title?: string;
 }) {
   const s = bulletMeta(kind, category);
   return (
     <span
-      aria-hidden
+      aria-hidden={!draggable}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      title={title}
       className={`absolute -left-4 z-10 flex size-[30px] items-center justify-center rounded-full ring-4 ring-background ${
         draft ? "outline outline-1" : ""
-      } ${className}`}
+      } ${draggable ? "cursor-grab active:cursor-grabbing" : ""} ${className}`}
       style={{
         // Opaque tint over the page background so the rail line never shows
         // through the bullet.
