@@ -40,7 +40,7 @@ export const ENTITIES: Record<string, EntityConfig> = {
   activities: {
     table: "activities",
     fields: [
-      "title", "description", "activity_date", "lat", "lng", "cost_ron",
+      "title", "description", "activity_date", "activity_time", "lat", "lng", "cost_ron",
       "cost_currency", "cost_original", "category", "notes", "image_url",
       "details", "source_url", "plan_status", "sort_order",
     ],

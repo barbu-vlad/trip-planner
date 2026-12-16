@@ -122,6 +122,8 @@ export class DbService implements OnModuleDestroy {
       -- Check-in / check-out hours as printed on the booking ("15:00").
       ALTER TABLE accommodations ADD COLUMN IF NOT EXISTS check_in_time TEXT;
       ALTER TABLE accommodations ADD COLUMN IF NOT EXISTS check_out_time TEXT;
+      -- Activity start time as printed ("19:30", 24h).
+      ALTER TABLE activities ADD COLUMN IF NOT EXISTS activity_time TEXT;
       -- Where the activity photo/description came from (Wikipedia/Commons),
       -- shown as a "read more" link + photo credit in the timeline accordion.
       ALTER TABLE activities ADD COLUMN IF NOT EXISTS source_url TEXT;

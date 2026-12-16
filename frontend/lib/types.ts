@@ -135,6 +135,8 @@ export interface Activity {
   title: string;
   description: string | null;
   activity_date: string | null;
+  /** Start time as printed ("19:30", 24h), when known. */
+  activity_time?: string | null;
   lat: number | null;
   lng: number | null;
   cost_ron: number | string | null;

@@ -330,7 +330,15 @@ export default function CostsPage() {
           ) : undefined
         }
         subtitle={a.location}
-        meta={`${fmtDate(a.check_in)} → ${fmtDate(a.check_out)}`}
+        meta={
+          <>
+            {fmtDate(a.check_in)}
+            {a.check_in_time && <span className="text-xs"> {a.check_in_time}</span>}
+            {" → "}
+            {fmtDate(a.check_out)}
+            {a.check_out_time && <span className="text-xs"> {a.check_out_time}</span>}
+          </>
+        }
         badge={`${a.nights} ${a.nights === 1 ? "night" : "nights"}`}
         planStatus={a.plan_status}
         onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, a.name, st) : undefined}
@@ -402,7 +410,12 @@ export default function CostsPage() {
           ) : undefined
         }
         subtitle={a.description}
-        meta={fmtDate(a.activity_date)}
+        meta={
+          <>
+            {fmtDate(a.activity_date)}
+            {a.activity_time && <span className="text-xs"> {a.activity_time}</span>}
+          </>
+        }
         badge={a.category}
         planStatus={a.plan_status}
         onStatusChange={editable ? (st) => changeStatus("activities", a.id, a.title, st) : undefined}
@@ -1634,6 +1647,11 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                           </Select.Popover>
                         </Select>
                         {field("activity_date", "Date", "date")}
+                        <TimeOnlyField
+                          label="Time"
+                          value={form.activity_time ?? ""}
+                          onChange={setValue("activity_time")}
+                        />
                       </>
                     )}
                   </div>

@@ -1349,7 +1349,16 @@ function ActivityCard({
       accent={accent}
       category={{ label: act.category || "activity" }}
       title={act.title}
-      chips={<StatusSelect status={act.plan_status} onChange={onStatusChange} ariaLabel="Activity status" />}
+      chips={
+        <>
+          {act.activity_time && (
+            <Chip size="sm" variant="soft">
+              {act.activity_time}
+            </Chip>
+          )}
+          <StatusSelect status={act.plan_status} onChange={onStatusChange} ariaLabel="Activity status" />
+        </>
+      }
       editHref={editHref}
       image={act.image_url}
       photoSlot={photoSlot}
