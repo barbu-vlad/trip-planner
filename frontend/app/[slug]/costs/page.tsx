@@ -1456,25 +1456,38 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                         {field("code", "Flight number")}
                         {field("airline", "Airline")}
                         {field("booking_ref", "Booking reference")}
-                        {/* Departure / destination as separate inputs (the
-                            map draws its flight arc from both ends). */}
-                        <TextField
-                          value={routeDep}
-                          onChange={(v) => setRouteHalf(String(v ?? ""), routeArr)}
-                        >
-                          <Label>Departure (airport or code)</Label>
-                          <Input />
-                        </TextField>
-                        <TextField
-                          value={routeArr}
-                          onChange={(v) => setRouteHalf(routeDep, String(v ?? ""))}
-                        >
-                          <Label>Destination (airport or code)</Label>
-                          <Input />
-                        </TextField>
                         {field("flight_date", "Date", "date")}
-                        {field("dep_sched", "Departs", "datetime-local")}
-                        {field("arr_sched", "Arrives", "datetime-local")}
+                        {/* Departure / destination share one row (the map
+                            draws its flight arc from both ends) — a paired
+                            wrapper keeps them side by side instead of
+                            falling onto a diagonal of the outer grid. */}
+                        <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-2">
+                          <TextField
+                            value={routeDep}
+                            onChange={(v) => setRouteHalf(String(v ?? ""), routeArr)}
+                          >
+                            <Label>Departure (airport or code)</Label>
+                            <Input />
+                          </TextField>
+                          <TextField
+                            value={routeArr}
+                            onChange={(v) => setRouteHalf(routeDep, String(v ?? ""))}
+                          >
+                            <Label>Destination (airport or code)</Label>
+                            <Input />
+                          </TextField>
+                        </div>
+                        {/* Departs / Arrives likewise share their own row. */}
+                        <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-2">
+                          <TextField value={form.dep_sched ?? ""} onChange={setValue("dep_sched")}>
+                            <Label>Departs</Label>
+                            <Input type="datetime-local" />
+                          </TextField>
+                          <TextField value={form.arr_sched ?? ""} onChange={setValue("arr_sched")}>
+                            <Label>Arrives</Label>
+                            <Input type="datetime-local" />
+                          </TextField>
+                        </div>
                         <label className="flex items-center gap-2 text-sm text-muted sm:col-span-2">
                           <input
                             type="checkbox"
