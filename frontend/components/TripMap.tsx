@@ -20,6 +20,7 @@ import { Icon, faSvg, type IconName } from "./Icon";
 import { bulletMeta } from "./TimelineBullet";
 
 import { AIRPORT } from "@/lib/useRouteLegs";
+import { parseFlightEndpoints, arcLatLngs } from "@/lib/flightArc";
 
 interface LegInfo {
   from: string;
@@ -263,7 +264,7 @@ function parseNearbyPois(
 const NEARBY_LABEL = "200 m";
 
 export default function TripMap() {
-  const { accommodations, transports, activities, loading, refresh } = useTripData();
+  const { accommodations, transports, activities, flights, loading, refresh } = useTripData();
   const { trip, slug } = useTrip();
   const { canEdit } = useAuth();
   /** Only trip editors get the "add activity" affordances on the map. */
@@ -273,6 +274,8 @@ export default function TripMap() {
   const mapRef = useRef<L.Map | null>(null);
   /** One polyline per leg — drawn individually so the day filter can hide some. */
   const legLayersRef = useRef<L.Polyline[]>([]);
+  /** Dotted flight arches (airport → airport) — redrawn when flights change. */
+  const arcLayersRef = useRef<L.Polyline[]>([]);
   const legHighlightRef = useRef<L.Polyline | null>(null);
   const legPopupRef = useRef<L.Popup | null>(null);
   /** Every marker + the day(s) it belongs to + its coordinates, so the day
@@ -602,6 +605,26 @@ export default function TripMap() {
     if (dayFilter) setOpenDay(dayFilter);
   }, [dayFilter]);
 
+  // Dotted flight arches: resolve each flight's route string to two airport
+  // coordinates and pre-compute the bezier points. Endpoints deliberately do
+  // NOT join the map's fitBounds set — the default view stays focused on the
+  // destination (where the stay/activity dots are), the arch just reaches
+  // out toward the home airport. Round trips produce one arch (deduped).
+  const flightArcs = useMemo(() => {
+    const seen = new Set<string>();
+    const arcs: { points: [number, number][]; status?: string | null }[] = [];
+    for (const f of flights) {
+      const eps = parseFlightEndpoints(f.route);
+      if (!eps) continue;
+      const key = [eps[0].label, eps[1].label].sort().join("-");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const points = arcLatLngs(eps[0], eps[1]);
+      if (points) arcs.push({ points, status: f.plan_status });
+    }
+    return arcs;
+  }, [flights]);
+
   // useMemo keeps the array identity stable; without it every render creates
   // a new array, which re-triggers the routing effect in an infinite loop.
   const stays = useMemo(
@@ -856,6 +879,30 @@ export default function TripMap() {
       else if (!show && onMap) marker.remove();
     }
   }, [dayFilter, statusFilter, loading, visibleLegs]);
+
+  // Dotted flight arches. Trip-level context like the airport pin: hidden
+  // while a day filter is active, and filtered by the flight's own
+  // draft/confirmed status. Non-interactive so map clicks still drop pins.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || loading) return;
+    for (const l of arcLayersRef.current) l.remove();
+    arcLayersRef.current = [];
+    if (dayFilter) return;
+    const color = bulletMeta("flight").color;
+    for (const arc of flightArcs) {
+      if (!passesStatusFilter(arc.status, statusFilter)) continue;
+      const line = L.polyline(arc.points, {
+        color,
+        weight: 2,
+        opacity: 0.7,
+        dashArray: "2 9",
+        lineCap: "round",
+        interactive: false,
+      }).addTo(map);
+      arcLayersRef.current.push(line);
+    }
+  }, [flightArcs, dayFilter, statusFilter, loading]);
 
   useEffect(() => {
     if (loading) return;
