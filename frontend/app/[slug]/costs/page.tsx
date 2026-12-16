@@ -1319,6 +1319,22 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
   const setValue = (k: string) => (v: unknown) =>
     setForm((f) => ({ ...f, [k]: v == null ? "" : String(v) }));
 
+  /**
+   * The route is stored as one free text field, but the map's flight arcs
+   * need two distinct airports — so the flight form edits DEPARTURE and
+   * DESTINATION separately and joins them back into `route` on every keystroke.
+   * Splits on the first arrow/dash, tolerating legacy values like
+   * "OTP-LHR" or "Departure → Edinburgh (EDI)".
+   */
+  const splitRoute = (r: string): [string, string] => {
+    const sep = r.match(/\s*(?:→|->|<-|–|—|-)\s*/);
+    if (!sep || sep.index == null) return [r, ""];
+    return [r.slice(0, sep.index), r.slice(sep.index + sep[0].length)];
+  };
+  const [routeDep, routeArr] = splitRoute(String(form.route ?? ""));
+  const setRouteHalf = (dep: string, arr: string) =>
+    setValue("route")(dep && arr ? `${dep} → ${arr}` : dep || arr);
+
   const save = async () => {
     setSaving(true);
     try {
@@ -1441,7 +1457,22 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                         {field("code", "Flight number")}
                         {field("airline", "Airline")}
                         {field("booking_ref", "Booking reference")}
-                        {field("route", "Route (e.g. OTP → LHR)")}
+                        {/* Departure / destination as separate inputs (the
+                            map draws its flight arc from both ends). */}
+                        <TextField
+                          value={routeDep}
+                          onChange={(v) => setRouteHalf(String(v ?? ""), routeArr)}
+                        >
+                          <Label>Departure (airport or code)</Label>
+                          <Input />
+                        </TextField>
+                        <TextField
+                          value={routeArr}
+                          onChange={(v) => setRouteHalf(routeDep, String(v ?? ""))}
+                        >
+                          <Label>Destination (airport or code)</Label>
+                          <Input />
+                        </TextField>
                         {field("flight_date", "Date", "date")}
                         {field("dep_sched", "Departs", "datetime-local")}
                         {field("arr_sched", "Arrives", "datetime-local")}
