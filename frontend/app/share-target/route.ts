@@ -4,11 +4,15 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
- * Web Share Target landing route. When a user shares a photo from another
- * app (Google Photos, Chrome, …) into the installed PWA, the OS POSTs the
- * file here. We store it like any other upload and hand it back to the app
- * via /?shared_photo=<name>, where the assign flow lets the user pick the
- * trip + stay/activity the picture belongs to — no copy-pasting titles.
+ * Web Share Target landing route. Anything shareable from another app can
+ * land here — a photo, a booking-confirmation PDF, a link (maps, booking
+ * sites, articles) or plain text — and is handed back to the app through
+ * query params, where the capture dialog lets the user assign or forward it
+ * to the booking assistant. No copy-pasting anywhere.
+ *
+ *   photo/pdf file  → stored under /uploads, ?shared_photo=<name>&shared_kind=…
+ *   link            → ?shared_link=<url>&shared_title=<title>
+ *   plain text      → ?shared_text=<text>
  */
 
 export const runtime = "nodejs";
@@ -20,6 +24,7 @@ const EXT_BY_MIME: Record<string, string> = {
   "image/png": "png",
   "image/webp": "webp",
   "image/gif": "gif",
+  "application/pdf": "pdf",
 };
 
 /** Browsers name the shared file differently (file / media / images / photo). */
@@ -52,18 +57,47 @@ export async function POST(req: Request) {
   try {
     const form = await req.formData();
     const file = sharedFile(form);
-    const ext = file ? EXT_BY_MIME[file.type] : undefined;
-    if (!file || !ext || file.size === 0 || file.size > MAX_BYTES) {
-      // Nothing usable shared — land on the app without the photo.
-      return NextResponse.redirect(new URL("/", appOrigin(req)), 303);
+
+    // 1) A file was shared (photo or PDF) — store it and hand back its name.
+    if (file) {
+      const ext = EXT_BY_MIME[file.type];
+      if (ext && file.size > 0 && file.size <= MAX_BYTES) {
+        const name = `${randomUUID()}.${ext}`;
+        await mkdir(UPLOAD_DIR, { recursive: true });
+        await writeFile(path.join(UPLOAD_DIR, name), Buffer.from(await file.arrayBuffer()));
+        const kind = ext === "pdf" ? "pdf" : "image";
+        return NextResponse.redirect(
+          new URL(
+            `/?shared_photo=${encodeURIComponent(name)}&shared_kind=${kind}`,
+            appOrigin(req)
+          ),
+          303
+        );
+      }
+      // Unusable file (bad type / oversize) — fall through to link/text so a
+      // share that carried both still lands with whatever we can use.
     }
-    const name = `${randomUUID()}.${ext}`;
-    await mkdir(UPLOAD_DIR, { recursive: true });
-    await writeFile(path.join(UPLOAD_DIR, name), Buffer.from(await file.arrayBuffer()));
-    return NextResponse.redirect(
-      new URL(`/?shared_photo=${encodeURIComponent(name)}`, appOrigin(req)),
-      303
-    );
+
+    // 2) A link was shared (maps, booking sites, articles…).
+    const rawUrl = String(form.get("url") || form.get("link") || "").trim();
+    if (rawUrl && /^https?:\/\//i.test(rawUrl)) {
+      const title = String(form.get("title") || "").trim().slice(0, 200);
+      const qs = new URLSearchParams({ shared_link: rawUrl });
+      if (title) qs.set("shared_title", title);
+      return NextResponse.redirect(new URL(`/?${qs}`, appOrigin(req)), 303);
+    }
+
+    // 3) Plain text (addresses, notes, opening hours…).
+    const text = String(form.get("text") || "").trim().slice(0, 2000);
+    if (text) {
+      return NextResponse.redirect(
+        new URL(`/?shared_text=${encodeURIComponent(text)}`, appOrigin(req)),
+        303
+      );
+    }
+
+    // Nothing usable shared — land on the app without a capture.
+    return NextResponse.redirect(new URL("/", appOrigin(req)), 303);
   } catch {
     return NextResponse.redirect(new URL("/", appOrigin(req)), 303);
   }

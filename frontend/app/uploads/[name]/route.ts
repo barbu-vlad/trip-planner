@@ -21,6 +21,8 @@ const CONTENT_TYPE: Record<string, string> = {
   ".png": "image/png",
   ".webp": "image/webp",
   ".gif": "image/gif",
+  // Shared booking confirmations / tickets land here too (share-target).
+  ".pdf": "application/pdf",
 };
 
 export async function GET(_req: Request, { params }: { params: Promise<{ name: string }> }) {

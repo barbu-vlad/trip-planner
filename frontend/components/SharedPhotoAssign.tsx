@@ -9,32 +9,55 @@ import { Icon } from "./Icon";
 import type { Accommodation, Activity } from "@/lib/types";
 
 /**
- * Flow for photos shared into the installed PWA (Web Share Target →
- * /share-target → /?shared_photo=<file>): instead of making the user type
- * the item's name into the assistant, this asks them to pick it — choose the
- * trip, then tap the stay/activity the picture belongs to. The photo is
- * stored as that item's image_url through the normal CRUD API.
+ * Flow for content shared into the installed PWA (Web Share Target →
+ * /share-target → query params on /). Handles everything shareable:
  *
- * When none of the existing items fits, "Create new item" hands the photo
- * to the booking assistant instead: it seeds the chat with the picture
- * attached so the model proposes a brand-new stay/activity built around it.
+ *   • photo   — pick a trip, then tap the stay/activity it belongs to
+ *               (stored as that item's image_url), or hand it to the
+ *               booking assistant to build a NEW item around it;
+ *   • PDF     — booking confirmations/tickets go to the assistant with the
+ *               file attached; it proposes a create or an update to an
+ *               existing item (the trip data is in its context);
+ *   • link    — maps/booking-site/article links go to the assistant, which
+ *               already knows how to digest them;
+ *   • text    — addresses, notes, opening hours — seeded straight into the
+ *               assistant input.
+ *
+ * The assistant sees the trip's existing items, so "map it to something we
+ * already have" is always one confirmed proposal away.
  */
 
-/** Message seeded into the assistant for the create-new path. */
+/** Seed message for the photo → new item path. */
 const CREATE_TEXT =
   "Create a NEW item for this trip from the attached photo — suggest a fitting title, " +
   "category and dates from the picture. Keep the photo on the new item.";
 
-/** Fetch the shared upload and downscale it to a JPEG data URL (the same
- *  budget the assistant uses for its own attachments). */
-async function photoToDataUrl(url: string): Promise<string> {
+/** Seed message for a shared PDF. */
+const pdfText = (name: string) =>
+  `Here is a shared document (${name}) — read it and propose the trip item it belongs to: ` +
+  `create a new one, or update an existing item if it matches something already in the trip.`;
+
+/** Seed message for a shared link. */
+const linkText = (title: string | undefined, url: string) =>
+  `Check this link for the trip${title ? ` — "${title}"` : ""}: ${url}. ` +
+  `If it matches an existing item, propose an update to it; otherwise propose creating the item.`;
+
+/** Fetch a URL and return it as a data URL (used for PDF attachments). */
+async function fileToDataUrl(url: string): Promise<string> {
   const blob = await (await fetch(url)).blob();
-  const dataUrl: string = await new Promise((resolve, reject) => {
+  if (blob.size > 8 * 1024 * 1024) throw new Error("too large");
+  return new Promise((resolve, reject) => {
     const fr = new FileReader();
     fr.onload = () => resolve(String(fr.result));
     fr.onerror = () => reject(new Error("read failed"));
     fr.readAsDataURL(blob);
   });
+}
+
+/** Fetch the shared upload and downscale it to a JPEG data URL (the same
+ *  budget the assistant uses for its own attachments). */
+async function photoToDataUrl(url: string): Promise<string> {
+  const dataUrl = await fileToDataUrl(url);
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -52,6 +75,12 @@ async function photoToDataUrl(url: string): Promise<string> {
   });
 }
 
+type Capture =
+  | { kind: "image"; url: string }
+  | { kind: "pdf"; url: string; name?: string }
+  | { kind: "link"; url: string; title?: string }
+  | { kind: "text"; text: string };
+
 interface Candidate {
   entity: "accommodations" | "activities";
   id: number;
@@ -63,7 +92,7 @@ interface Candidate {
 export function SharedPhotoAssign() {
   const { user, ready } = useAuth();
   const { trips } = useTrip();
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [capture, setCapture] = useState<Capture | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [slug, setSlug] = useState<string | null>(null);
   const [items, setItems] = useState<Candidate[] | null>(null);
@@ -72,13 +101,16 @@ export function SharedPhotoAssign() {
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Pick up the photo handed over by /share-target once auth has resolved.
+  // Pick up whatever /share-target handed over once auth has resolved.
   useEffect(() => {
-    if (!ready || photoUrl || dismissed) return;
+    if (!ready || capture || dismissed) return;
     const params = new URLSearchParams(window.location.search);
     const name = params.get("shared_photo");
-    if (!name) return;
-    params.delete("shared_photo");
+    const link = params.get("shared_link");
+    const text = params.get("shared_text");
+    if (!name && !link && !text) return;
+    for (const k of ["shared_photo", "shared_kind", "shared_link", "shared_title", "shared_text"])
+      params.delete(k);
     const qs = params.toString();
     window.history.replaceState(null, "", window.location.pathname + (qs ? `?${qs}` : ""));
     if (!user) {
@@ -86,10 +118,22 @@ export function SharedPhotoAssign() {
       setDismissed(true);
       return;
     }
-    setPhotoUrl(`/uploads/${encodeURIComponent(name)}`);
-  }, [ready, user, photoUrl, dismissed]);
+    if (name) {
+      const kind = params.get("shared_kind") === "pdf" ? "pdf" : "image";
+      const url = `/uploads/${encodeURIComponent(name)}`;
+      setCapture(
+        kind === "pdf"
+          ? { kind: "pdf", url, name: params.get("shared_title") || "document.pdf" }
+          : { kind: "image", url }
+      );
+    } else if (link) {
+      setCapture({ kind: "link", url: link, title: params.get("shared_title") || undefined });
+    } else if (text) {
+      setCapture({ kind: "text", text });
+    }
+  }, [ready, user, capture, dismissed]);
 
-  /** Trips the signed-in user can edit (photo assignment writes image_url). */
+  /** Trips the signed-in user can edit (assignment writes to trip data). */
   const editorTrips =
     (user?.trips ?? [])
       .filter((m) => m.role === "editor")
@@ -98,8 +142,10 @@ export function SharedPhotoAssign() {
 
   const loadItems = useCallback(async (s: string) => {
     setSlug(s);
-    setLoadingItems(true);
     setError(null);
+    // Only the photo path shows the item list (direct image assignment).
+    if (capture?.kind !== "image") return;
+    setLoadingItems(true);
     try {
       const [acc, acts] = await Promise.all([
         api.list<Accommodation>(`/trips/${s}/accommodations`),
@@ -126,53 +172,73 @@ export function SharedPhotoAssign() {
     } finally {
       setLoadingItems(false);
     }
-  }, []);
+  }, [capture]);
 
   // Exactly one editable trip → skip the trip picker.
   useEffect(() => {
-    if (photoUrl && !slug && !loadingItems && !items && editorTrips.length === 1)
+    if (capture && !slug && !loadingItems && !items && editorTrips.length === 1)
       void loadItems(editorTrips[0].slug);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [photoUrl, editorTrips.length]);
+  }, [capture, editorTrips.length]);
 
   /**
-   * Hand the photo to the booking assistant so it can propose a NEW item
-   * built around it. When the current page has no assistant mounted (e.g.
-   * the share landed on the landing page), park the seed in sessionStorage
-   * and navigate to the trip, where ChatAssistant picks it up on mount.
+   * Hand the capture to the booking assistant. When the current page has no
+   * assistant mounted (e.g. the share landed on the landing page), park the
+   * seed in sessionStorage and navigate to the trip, where ChatAssistant
+   * picks it up on mount.
    */
-  const createNew = async () => {
-    if (!photoUrl || !slug) return;
-    setSavingKey("create");
+  const sendToAssistant = async (
+    text: string,
+    images?: string[],
+    pdfs?: { name: string; dataUrl: string }[]
+  ) => {
+    if (!slug) return;
+    setSavingKey("assistant");
     setError(null);
     try {
-      const image = await photoToDataUrl(photoUrl);
       const onTripPage =
         window.location.pathname === `/${slug}` ||
         window.location.pathname.startsWith(`/${slug}/`);
       if (onTripPage) {
-        seedAssistant(CREATE_TEXT, [image]);
-        setDismissed(true);
+        seedAssistant(text, images, pdfs);
       } else {
         sessionStorage.setItem(
           "assistant-seed",
-          JSON.stringify({ slug, text: CREATE_TEXT, images: [image] })
+          JSON.stringify({ slug, text, images, pdfs })
         );
         window.location.href = `/${slug}`;
+        return;
       }
+      setDismissed(true);
     } catch {
-      setError("Could not prepare the photo — try again");
+      setError("Could not prepare the shared content — try again");
     } finally {
       setSavingKey(null);
     }
   };
 
+  /** Photo → assistant, creating a NEW item around the picture. */
+  const createFromPhoto = async () => {
+    if (capture?.kind !== "image") return;
+    const image = await photoToDataUrl(capture.url);
+    await sendToAssistant(CREATE_TEXT, [image]);
+  };
+
+  /** PDF → assistant with the file attached (it creates or updates). */
+  const sendPdfToAssistant = async () => {
+    if (capture?.kind !== "pdf") return;
+    const dataUrl = await fileToDataUrl(capture.url);
+    await sendToAssistant(pdfText(capture.name || "document.pdf"), undefined, [
+      { name: capture.name || "document.pdf", dataUrl },
+    ]);
+  };
+
   const assign = async (c: Candidate) => {
-    if (!photoUrl || !slug) return;
+    if (capture?.kind !== "image" || !slug) return;
     setSavingKey(`${c.entity}:${c.id}`);
     setError(null);
     try {
-      await api.update(`/trips/${slug}/${c.entity}`, c.id, { image_url: photoUrl });
+      await api.update(`/trips/${slug}/${c.entity}`, c.id, { image_url: capture.url });
       setDone(true);
       window.setTimeout(() => setDismissed(true), 1500);
     } catch {
@@ -182,37 +248,66 @@ export function SharedPhotoAssign() {
     }
   };
 
-  if (!photoUrl || dismissed) return null;
+  if (!capture || dismissed) return null;
+
+  const isImage = capture.kind === "image";
+  const needsItems = isImage;
+  const heading = done
+    ? "Photo added ✓"
+    : !slug
+      ? "Add to your trip"
+      : isImage
+        ? "Which item is this photo of?"
+        : capture.kind === "pdf"
+          ? "Add this document"
+          : capture.kind === "link"
+            ? "Add this link"
+            : "Add this note";
 
   return (
     <div
       className="fixed inset-0 z-[2000] flex items-end justify-center bg-foreground/40 backdrop-blur-sm sm:items-center"
       role="dialog"
-      aria-label="Assign shared photo"
+      aria-label="Shared content"
       onClick={() => setDismissed(true)}
     >
       <div
         className="max-h-[80vh] w-full overflow-hidden rounded-t-3xl border border-foreground/15 bg-background shadow-2xl sm:max-w-md sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header — the shared photo + what's being asked. */}
+        {/* Header — a preview of the shared content + what's being asked. */}
         <div className="flex items-center gap-3 border-b border-foreground/10 px-5 py-4">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={photoUrl}
-            alt="Shared photo"
-            className="h-12 w-12 shrink-0 rounded-xl object-cover"
-          />
+          {isImage ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={capture.url} alt="Shared photo" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
+          ) : (
+            <span
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent/12 text-accent"
+              aria-hidden
+            >
+              {capture.kind === "pdf" ? (
+                <span className="text-[10px] font-bold tracking-wide">PDF</span>
+              ) : capture.kind === "link" ? (
+                <Icon name="external" />
+              ) : (
+                <Icon name="edit" />
+              )}
+            </span>
+          )}
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-semibold">
-              {done ? "Photo added ✓" : slug ? "Which item is this photo of?" : "Assign this photo"}
-            </div>
+            <div className="text-sm font-semibold">{heading}</div>
             <div className="truncate text-xs text-muted">
               {done
                 ? "It will show on the trip right away."
-                : slug
-                  ? editorTrips.find((t) => t.slug === slug)?.title
-                  : "Pick a trip first"}
+                : capture.kind === "link"
+                  ? capture.title || capture.url
+                  : capture.kind === "text"
+                    ? capture.text
+                    : capture.kind === "pdf"
+                      ? capture.name || "Shared document"
+                      : slug
+                        ? editorTrips.find((t) => t.slug === slug)?.title
+                        : "Pick a trip first"}
             </div>
           </div>
           {!done && (
@@ -265,8 +360,52 @@ export function SharedPhotoAssign() {
             </div>
           )}
 
-          {/* Step 2: pick the item. */}
-          {slug && items && (
+          {/* Step 2a: PDF / link / text → one-tap hand-off to the assistant.
+              It sees the trip's items, so it proposes an update when the
+              content matches something existing and a create otherwise. */}
+          {slug && !isImage && !loadingItems && (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSlug(null);
+                  setItems(null);
+                }}
+                className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-accent"
+              >
+                ← Other trip
+              </button>
+              <button
+                type="button"
+                disabled={savingKey !== null}
+                onClick={() =>
+                  void (capture.kind === "pdf"
+                    ? sendPdfToAssistant()
+                    : capture.kind === "link"
+                      ? sendToAssistant(linkText(capture.title, capture.url))
+                      : sendToAssistant(capture.text))
+                }
+                className="flex w-full items-center gap-2.5 rounded-xl border border-accent/30 bg-accent/8 px-3 py-3 text-left transition hover:bg-accent/12 disabled:opacity-60"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
+                  <Icon name="edit" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium">Add with the assistant</span>
+                  <span className="block text-xs text-muted">
+                    It creates a new item — or updates an existing one if this
+                    matches something in the trip
+                  </span>
+                </span>
+                {savingKey === "assistant" && (
+                  <span className="inline-block size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* Step 2b: photo → attach to an existing item or create a new one. */}
+          {slug && isImage && needsItems && items && (
             <div className="space-y-1.5">
               <button
                 type="button"
@@ -283,7 +422,7 @@ export function SharedPhotoAssign() {
               <button
                 type="button"
                 disabled={savingKey !== null}
-                onClick={() => void createNew()}
+                onClick={() => void createFromPhoto().catch(() => setError("Could not prepare the photo — try again"))}
                 className="flex w-full items-center gap-2.5 rounded-xl border border-accent/30 bg-accent/8 px-3 py-2.5 text-left transition hover:bg-accent/12 disabled:opacity-60"
               >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
@@ -299,7 +438,7 @@ export function SharedPhotoAssign() {
                     The assistant suggests a stay/activity from the picture
                   </span>
                 </span>
-                {savingKey === "create" && (
+                {savingKey === "assistant" && (
                   <span className="inline-block size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
                 )}
               </button>

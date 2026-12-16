@@ -294,6 +294,8 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
       setInput(seed.text);
       if (seed.images?.length)
         setImages((prev) => [...prev, ...seed.images!].slice(0, 4));
+      if (seed.pdfs?.length)
+        setPdfs((prev) => [...prev, ...seed.pdfs!].slice(0, 2));
       // Focus once the panel has rendered.
       window.setTimeout(() => taRef.current?.focus(), 80);
     });
@@ -308,11 +310,17 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
       const raw = sessionStorage.getItem("assistant-seed");
       if (!raw) return;
       sessionStorage.removeItem("assistant-seed");
-      const seed = JSON.parse(raw) as { slug?: string; text?: string; images?: string[] };
+      const seed = JSON.parse(raw) as {
+        slug?: string;
+        text?: string;
+        images?: string[];
+        pdfs?: { name: string; dataUrl: string }[];
+      };
       if (!seed.text || (seed.slug && seed.slug !== slug)) return;
       setOpen(true);
       setInput(seed.text);
       if (seed.images?.length) setImages(seed.images);
+      if (seed.pdfs?.length) setPdfs(seed.pdfs.slice(0, 2));
     } catch {
       /* corrupt seed — ignore */
     }
