@@ -7,6 +7,8 @@
  * renders the same chip as a static badge.
  */
 
+import { ListBox, ListBoxItem, Select } from "@heroui/react";
+
 export type PlanStatus = "draft" | "confirmed";
 
 /**
@@ -38,27 +40,36 @@ export function StatusSelect({
 
   if (!onChange) return <span className={`${chipBase} ${tone(value)} ${className}`}>{value}</span>;
 
+  // HeroUI select so the dropdown matches the rest of the UI (the old
+  // native <select> opened the OS picker); the chip itself stays the trigger.
   return (
-    <select
-      value={value}
+    <Select
+      selectedKey={value}
       aria-label={ariaLabel}
-      // Cards may be tap-to-edit — don't let the select open/edit gesture.
-      onClick={(e) => e.stopPropagation()}
-      onChange={(e) => {
-        const v = e.target.value as PlanStatus;
+      onSelectionChange={(key) => {
+        const v = String(key) as PlanStatus;
         if (v !== value) onChange(v);
       }}
-      className={`${chipBase} ${tone(value)} min-h-6 cursor-pointer appearance-none ${className}`}
-      style={{
-        backgroundImage:
-          "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='3'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
-        backgroundRepeat: "no-repeat",
-        backgroundPosition: "right 6px center",
-      }}
     >
-      <option value="draft">Draft</option>
-      <option value="confirmed">Confirmed</option>
-    </select>
+      <Select.Trigger
+        // Cards may be tap-to-edit — don't let the select open/edit gesture.
+        onClick={(e) => e.stopPropagation()}
+        className={`relative ${chipBase} ${tone(value)} min-h-6 cursor-pointer ${className}`}
+      >
+        <span>{value}</span>
+        <Select.Indicator className="absolute right-1.5 size-2 opacity-70" />
+      </Select.Trigger>
+      <Select.Popover>
+        <ListBox aria-label={ariaLabel}>
+          <ListBoxItem id="draft" textValue="Draft">
+            Draft
+          </ListBoxItem>
+          <ListBoxItem id="confirmed" textValue="Confirmed">
+            Confirmed
+          </ListBoxItem>
+        </ListBox>
+      </Select.Popover>
+    </Select>
   );
 }
 

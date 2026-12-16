@@ -22,6 +22,7 @@ import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
+import { DateField } from "@/components/DateField";
 import { EmptyState } from "@/components/EmptyState";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { SharedElementTransition } from "react-aria-components";
@@ -1432,19 +1433,36 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
 
   /** Form field. When `suffix` is given (e.g. a currency code) the input
    *  renders as a HeroUI InputGroup with the suffix inside the field edge. */
-  const field = (name: string, label: string, type = "text", suffix?: string) => (
-    <TextField value={form[name] ?? ""} onChange={setValue(name)}>
-      <Label>{label}</Label>
-      {suffix ? (
-        <InputGroup>
-          <InputGroup.Input type={type} inputMode={type === "number" ? "decimal" : undefined} />
-          <InputGroup.Suffix>{suffix}</InputGroup.Suffix>
-        </InputGroup>
-      ) : (
-        <Input type={type} />
-      )}
-    </TextField>
-  );
+  const field = (name: string, label: string, type = "text", suffix?: string) => {
+    // Date/datetime fields use the HeroUI calendar popover + time field —
+    // the native browser pickers looked nothing like the rest of the form.
+    if (type === "date")
+      return (
+        <DateField label={label} value={form[name] ?? ""} onChange={setValue(name)} />
+      );
+    if (type === "datetime-local")
+      return (
+        <DateField
+          label={label}
+          withTime
+          value={form[name] ?? ""}
+          onChange={setValue(name)}
+        />
+      );
+    return (
+      <TextField value={form[name] ?? ""} onChange={setValue(name)}>
+        <Label>{label}</Label>
+        {suffix ? (
+          <InputGroup>
+            <InputGroup.Input type={type} inputMode={type === "number" ? "decimal" : undefined} />
+            <InputGroup.Suffix>{suffix}</InputGroup.Suffix>
+          </InputGroup>
+        ) : (
+          <Input type={type} />
+        )}
+      </TextField>
+    );
+  };
 
   return (
     <Modal state={state}>
@@ -1608,18 +1626,26 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                 <EditorSection title="💰 Cost & split" accent>
                   {/* Amounts entered here are converted to the trip currency */}
                   <div className="flex flex-wrap items-center gap-2">
-                    <Label className="shrink-0">Amounts in</Label>
-                    <select
-                      className="rounded-lg border border-foreground/10 bg-foreground/5 px-2.5 py-2 text-sm text-foreground"
-                      value={currency}
-                      onChange={(e) => setCurrency(e.target.value)}
+                    <Select
+                      selectedKey={currency}
+                      onSelectionChange={(key) => setCurrency(String(key ?? currency))}
+                      aria-label="Amount currency"
                     >
-                      {Object.keys(rates ?? { RON: 1 }).map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
+                      <Label className="shrink-0">Amounts in</Label>
+                      <Select.Trigger className="cursor-pointer rounded-xl border border-foreground/10 bg-foreground/5 px-2.5 py-2 text-sm text-foreground hover:border-accent/40">
+                        <Select.Value />
+                        <Select.Indicator />
+                      </Select.Trigger>
+                      <Select.Popover>
+                        <ListBox>
+                          {Object.keys(rates ?? { RON: 1 }).map((c) => (
+                            <ListBoxItem key={c} id={c} textValue={c}>
+                              {c}
+                            </ListBoxItem>
+                          ))}
+                        </ListBox>
+                      </Select.Popover>
+                    </Select>
                     {currency !== tripCurrency && form.cost_ron && (
                       <span className="text-xs text-muted">
                         ≈ {money(convert(Number(form.cost_ron) || 0, currency, tripCurrency, rates), tripCurrency)}
@@ -1652,26 +1678,38 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                         );
                         return (
                           <div key={idx} className="flex flex-wrap items-center gap-2">
-                            <select
-                              className="min-w-40 flex-1 rounded-lg border border-foreground/10 bg-foreground/5 px-2.5 py-2 text-sm text-foreground"
-                              value={row.userId}
-                              onChange={(e) =>
+                            <Select
+                              selectedKey={row.userId || null}
+                              onSelectionChange={(key) =>
                                 setPax((prev) =>
                                   prev.map((r, i) =>
-                                    i === idx ? { ...r, userId: e.target.value } : r
+                                    i === idx ? { ...r, userId: String(key ?? "") } : r
                                   )
                                 )
                               }
+                              aria-label="Person this share is assigned to"
+                              className="min-w-40 flex-1"
                             >
-                              <option value="">Select person…</option>
-                              {memberUsers
-                                .filter((u) => !taken.has(String(u.id)))
-                                .map((u) => (
-                                  <option key={u.id} value={String(u.id)}>
-                                    {u.fullName}
-                                  </option>
-                                ))}
-                            </select>
+                              <Select.Trigger className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-foreground/10 bg-foreground/5 px-2.5 py-2 text-left text-sm hover:border-accent/40">
+                                {row.userId ? (
+                                  <Select.Value />
+                                ) : (
+                                  <span className="text-muted/70">Select person…</span>
+                                )}
+                                <Select.Indicator className="ml-auto shrink-0" />
+                              </Select.Trigger>
+                              <Select.Popover>
+                                <ListBox>
+                                  {memberUsers
+                                    .filter((u) => !taken.has(String(u.id)))
+                                    .map((u) => (
+                                      <ListBoxItem key={String(u.id)} id={String(u.id)} textValue={u.fullName}>
+                                        {u.fullName}
+                                      </ListBoxItem>
+                                    ))}
+                                </ListBox>
+                              </Select.Popover>
+                            </Select>
                             <InputGroup className="w-40 shrink-0">
                               <InputGroup.Input
                                 type="number"
@@ -1724,26 +1762,38 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                     );
                     return (
                       <div key={idx} className="flex flex-wrap items-center gap-2">
-                        <select
-                          className="min-w-40 flex-1 rounded-lg border border-foreground/10 bg-foreground/5 px-2.5 py-2 text-sm text-foreground"
-                          value={row.userId}
-                          onChange={(e) =>
+                        <Select
+                          selectedKey={row.userId || null}
+                          onSelectionChange={(key) =>
                             setPaid((prev) =>
                               prev.map((r, i) =>
-                                i === idx ? { ...r, userId: e.target.value } : r
+                                i === idx ? { ...r, userId: String(key ?? "") } : r
                               )
                             )
                           }
+                          aria-label="Person who paid this item"
+                          className="min-w-40 flex-1"
                         >
-                          <option value="">Select person…</option>
-                          {memberUsers
-                            .filter((u) => !taken.has(String(u.id)))
-                            .map((u) => (
-                              <option key={u.id} value={String(u.id)}>
-                                {u.fullName}
-                              </option>
-                            ))}
-                        </select>
+                          <Select.Trigger className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-foreground/10 bg-foreground/5 px-2.5 py-2 text-left text-sm hover:border-accent/40">
+                            {row.userId ? (
+                              <Select.Value />
+                            ) : (
+                              <span className="text-muted/70">Select person…</span>
+                            )}
+                            <Select.Indicator className="ml-auto shrink-0" />
+                          </Select.Trigger>
+                          <Select.Popover>
+                            <ListBox>
+                              {memberUsers
+                                .filter((u) => !taken.has(String(u.id)))
+                                .map((u) => (
+                                  <ListBoxItem key={String(u.id)} id={String(u.id)} textValue={u.fullName}>
+                                    {u.fullName}
+                                  </ListBoxItem>
+                                ))}
+                            </ListBox>
+                          </Select.Popover>
+                        </Select>
                         <InputGroup className="w-40 shrink-0">
                           <InputGroup.Input
                             type="number"
