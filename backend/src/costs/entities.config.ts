@@ -18,7 +18,7 @@ export const ENTITIES: Record<string, EntityConfig> = {
     fields: [
       "name", "location", "address", "lat", "lng", "check_in", "check_out", "nights",
       "cost_ron", "cost_currency", "cost_original", "booking_url", "notes",
-      "sort_order", "image_url", "details",
+      "sort_order", "image_url", "details", "plan_status",
     ],
     orderBy: "sort_order, id",
     label: (r) => r.name,
@@ -31,7 +31,7 @@ export const ENTITIES: Record<string, EntityConfig> = {
     fields: [
       "code", "airline", "booking_ref", "route", "flight_date", "dep_time", "arr_time",
       "dep_sched", "arr_sched", "sched_manual", "cost_ron", "cost_currency",
-      "cost_original", "notes", "sort_order", "image_url",
+      "cost_original", "notes", "sort_order", "image_url", "plan_status",
     ],
     orderBy: "sort_order, id",
     label: (r) => [r.airline, r.code].filter(Boolean).join(" ") || r.booking_ref,
@@ -41,7 +41,7 @@ export const ENTITIES: Record<string, EntityConfig> = {
     fields: [
       "title", "description", "activity_date", "lat", "lng", "cost_ron",
       "cost_currency", "cost_original", "category", "notes", "image_url",
-      "details", "source_url",
+      "details", "source_url", "plan_status",
     ],
     orderBy: "activity_date NULLS LAST, id",
     label: (r) => r.title,
@@ -51,7 +51,7 @@ export const ENTITIES: Record<string, EntityConfig> = {
     fields: [
       "title", "description", "transport_date", "lat", "lng", "cost_ron",
       "cost_currency", "cost_original", "category", "notes", "image_url",
-      "details", "source_url", "sort_order",
+      "details", "source_url", "sort_order", "plan_status",
     ],
     orderBy: "transport_date NULLS LAST, sort_order, id",
     label: (r) => r.title,

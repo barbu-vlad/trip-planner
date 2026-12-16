@@ -174,6 +174,46 @@ export class DbService implements OnModuleDestroy {
       await q(`ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS cost_original NUMERIC(12,2)`);
     }
 
+    // Draft/confirmed workflow: every tracked item is created as "draft" and
+    // becomes "confirmed" either manually or automatically once a payer is
+    // recorded (costs.service.putRelations). Named plan_status because
+    // flights already owns `status` for the operational flight state.
+    // Guarded by a column-existence check so the one-time backfill of
+    // pre-existing rows (they were real bookings → confirmed) never re-runs.
+    for (const t of ["accommodations", "flights", "activities", "transports"]) {
+      const { rows: col } = await this.query(
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_name = $1 AND column_name = 'plan_status'`,
+        [t]
+      );
+      if (!col.length) {
+        await q(`ALTER TABLE ${t} ADD COLUMN plan_status TEXT NOT NULL DEFAULT 'draft'`);
+        await q(`UPDATE ${t} SET plan_status = 'confirmed'`);
+        await q(
+          `ALTER TABLE ${t} ADD CONSTRAINT ${t}_plan_status_check CHECK (plan_status IN ('draft','confirmed'))`
+        );
+      }
+    }
+
+    // ---- Public share links (read-only trip access for non-users) ----
+    // Each link carries its own scrypt-hashed password, an optional expiry
+    // and a flag deciding whether per-person costs/settlements are exposed.
+    await q(`
+      CREATE TABLE IF NOT EXISTS share_links (
+        id SERIAL PRIMARY KEY,
+        trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+        token TEXT UNIQUE NOT NULL,
+        pass_hash TEXT NOT NULL,
+        hide_sensitive BOOLEAN NOT NULL DEFAULT TRUE,
+        expires_at TIMESTAMPTZ,
+        short_url TEXT,
+        created_by TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_seen TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS share_links_trip_idx ON share_links(trip_id);
+    `);
+
     // ---- Users & passkeys ----
     await q(`
       CREATE TABLE IF NOT EXISTS users (

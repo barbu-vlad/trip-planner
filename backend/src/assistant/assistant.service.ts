@@ -58,6 +58,9 @@ const FETCH_UA =
 const MAX_LINKS = 3;
 const MAX_IMAGES = 4;
 const MAX_PDFS = 2;
+/** Cap on proposals per reply — batch pastes (whole itineraries from another
+ *  AI) can be long; the rest is proposed in a follow-up turn. */
+const MAX_PROPOSALS = 30;
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
 const SYSTEM_PROMPT = `You are the booking assistant inside a trip-planner app. The user pastes links (Booking.com, airlines, activity sites), screenshots, PDF booking confirmations or plain text, and you extract structured bookings.
@@ -77,11 +80,14 @@ Rules:
 - The conversation history comes as earlier messages — use it to resolve follow-ups ("make it two nights", "change the hotel to X", "also add the transfer") and never ask again for information already given.
 - Dates are YYYY-MM-DD; times are HH:MM 24h.
 - Every field value must be a plain string or number — never an object or array.
-- image_url: only set it when the source page/text/link digest contains a real image URL. Never invent one and never put a data URL in it.
+- Images: Google Maps, Booking.com and most booking links do NOT expose photos reliably — photos get into the app by the user pasting/attaching the image itself in chat, or via a direct public image URL (a link that ends in .jpg/.jpeg/.png/.webp/.gif or clearly serves an image — those are safe to use as image_url). Never invent an image_url, never scrape a page for one, and never put a data URL in it. When the user asks for a photo but attached none and no digest/direct image link provides one, say so in "reply" and ask them to paste/upload the picture (or share a direct public image link) — you cannot fetch photos from the booking/Maps page yourself.
 - Google Maps links: their digest carries the place name, coordinates and sometimes a Wikipedia photo URL. Use name → name/title, coordinates → lat/lng, the digest photo → image_url, and keep the Maps link as booking_url/source_url. If the digest says the place is not identifiable, ask the user.
 - Wikipedia links: their digest carries the article description and often a photo URL. Use the description for description/details (rewrite it briefly) and the photo for image_url when it fits; keep the link as source_url. You CAN read Wikipedia links — never tell the user you cannot access them.
 - Uploaded photos: when the user attaches a screenshot/photo and asks for it to become the picture of an item — a new booking OR an existing one (e.g. "add this photo to The Chalet #6") — propose a "create" (for a new item) or an "update" with that item's id and an empty fields object (a "label" naming the item is enough). The app uploads the photo and attaches it to the item automatically when the user confirms; never refuse this request.
 - Attached PDFs are booking confirmations (flights, hotels, rentals, events): read every page and extract ALL bookings they contain, including booking references, PNRs, seat numbers (put them in notes) and prices.
+- Batch lists: the user may paste a whole plan produced elsewhere — another AI's itinerary, a markdown/numbered/bulleted list, a table, or loose notes with many activities. Turn EACH distinct entry into its own proposal (one item per entry, never merge several into one) and route it by the rules above (sights/food/tours → activities, transfers/rentals → transports…). For each entry: use the given title, write description/details from your own knowledge (same rules as above), pick the category, and set activity_date only when the entry (or the trip context) clearly places it on a day — spread undated entries across the trip dates sensibly or leave the date empty rather than inventing one. Skip entries that duplicate existing items (check the trip data ids). Propose at most ${MAX_PROPOSALS} items per reply; if the list is longer, propose the first batch and say in "reply" how many are left and that you can continue on request.
+- Descriptions and other free text: you MAY write description/details/notes yourself from your own knowledge of the place/attraction and from any digest in the message (Wikipedia, Google Maps) — a short, factual paragraph about what the activity/stay/transport is, why it's worth it, practical tips (best season, duration, dress code, what's included), written in the user's language. This applies to plain-text requests and map-pin additions too ("add a wine tasting in Barolo" → you fill the description). Never fabricate facts beyond well-established knowledge: if you are unsure about specifics (opening hours, current prices, exact addresses), leave them out or mark them as "verify on site". Hard limits: never invent prices, dates, booking references, coordinates, links or image URLs — those must come from the user, the digests or the trip data.
+- plan_status: never set it — new items are drafts by default and the user confirms them (manually or by recording who paid). Don't mention or ask about it.
 - Prices: put the price as shown in cost_original with its ISO code in cost_currency (e.g. EUR, GBP, RON). Never invent exchange rates; do not set cost_ron yourself.
 - "action" is "create" for new items, "update" with the numeric "id" for changes to an existing item (ids come from the trip data below), "delete" with an existing "id" only when the user clearly asks to remove something.
 - Never propose destructive actions speculatively.
@@ -466,8 +472,10 @@ export class AssistantService {
       },
       body: JSON.stringify({
         model: this.config.anthropicModel,
-        // 4096 is the minimum the API requires when PDF document blocks are present.
-        max_tokens: 4096,
+        // 4096 is the minimum the API requires when PDF document blocks are
+        // present; 8192 leaves room for batch replies (up to MAX_PROPOSALS
+        // items with descriptions).
+        max_tokens: 8192,
         system: SYSTEM_PROMPT,
         messages,
       }),
@@ -508,7 +516,7 @@ export class AssistantService {
 
     const items: Proposal[] = [];
     if (Array.isArray(parsed.items)) {
-      for (const it of parsed.items.slice(0, 10)) {
+      for (const it of parsed.items.slice(0, MAX_PROPOSALS)) {
         if (!it || !ENTITY_NAMES.includes(it.entity)) continue;
         const action = ["create", "update", "delete"].includes(it.action)
           ? it.action

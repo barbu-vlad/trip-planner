@@ -18,6 +18,7 @@ import { currencySymbol, fmtDate, money } from "@/lib/types";
 import type { Accommodation, Activity, Flight, Transport, ItemAssignment, ItemPayer, AssignedUser } from "@/lib/types";
 import { useRates, convert } from "@/lib/rates";
 import { ChatAssistant } from "@/components/ChatAssistant";
+import { ShareModal } from "@/components/ShareModal";
 import dynamic from "next/dynamic";
 
 const MapPicker = dynamic(() => import("@/components/MapPicker"), {
@@ -63,6 +64,17 @@ export default function CostsPage() {
   const requestDelete = (k: string, id: number, label: string, fromEditor = false) => {
     setPendingDelete({ k, id, label, fromEditor });
     deleteState.open();
+  };
+
+  // Draft → confirmed by hand (the payer flow confirms automatically).
+  const confirmItem = async (k: Kind, id: number, label: string) => {
+    try {
+      await api.update(`/trips/${slug}/${k}`, id, { plan_status: "confirmed" });
+      refresh();
+      toast(`"${label}" confirmed`, { variant: "success" });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Could not confirm", { variant: "danger" });
+    }
   };
 
   const confirmDelete = async () => {
@@ -278,8 +290,11 @@ export default function CostsPage() {
             Read-only · sign in as an editor of this trip to edit
           </span>
         ) : (
-          <span className="glass rounded-full px-3 py-1 text-xs text-muted sm:hidden">
-            Tap a card to edit · swipe → edit · swipe ← delete
+          <span className="flex items-center gap-2">
+            <span className="glass hidden rounded-full px-3 py-1 text-xs text-muted sm:inline">
+              Tap a card to edit · swipe → edit · swipe ← delete
+            </span>
+            {slug && <ShareModal slug={slug} />}
           </span>
         )}
       </div>
@@ -419,6 +434,8 @@ export default function CostsPage() {
               subtitle={a.location}
               meta={`${fmtDate(a.check_in)} → ${fmtDate(a.check_out)}`}
               badge={`${a.nights} ${a.nights === 1 ? "night" : "nights"}`}
+              planStatus={a.plan_status}
+              onConfirm={editable && a.plan_status === "draft" ? () => confirmItem("accommodations", a.id, a.name) : false}
               cost={fmt(a.cost_ron)}
               perPerson={ppLabel(a.cost_ron, a.assignments, participants, cur)}
               info={assignmentLine(a.assignments, "bed", cur)}
@@ -449,6 +466,8 @@ export default function CostsPage() {
               subtitle={`Ref ${f.booking_ref}`}
               meta={f.route}
               badge={fmtDate(f.flight_date)}
+              planStatus={f.plan_status}
+              onConfirm={editable && f.plan_status === "draft" ? () => confirmItem("flights", f.id, `${f.code} ${f.airline}`.trim()) : false}
               cost={fmt(f.cost_ron)}
               perPerson={ppLabel(f.cost_ron, f.assignments, participants, cur)}
               info={assignmentLine(f.assignments, "plane", cur)}
@@ -479,6 +498,8 @@ export default function CostsPage() {
               subtitle={t.description}
               meta={fmtDate(t.transport_date)}
               badge={t.category}
+              planStatus={t.plan_status}
+              onConfirm={editable && t.plan_status === "draft" ? () => confirmItem("transports", t.id, t.title) : false}
               cost={fmt(t.cost_ron)}
               perPerson={ppLabel(t.cost_ron, t.assignments, participants, cur)}
               info={assignmentLine(t.assignments, "car", cur)}
@@ -509,6 +530,8 @@ export default function CostsPage() {
               subtitle={a.description}
               meta={fmtDate(a.activity_date)}
               badge={a.category}
+              planStatus={a.plan_status}
+              onConfirm={editable && a.plan_status === "draft" ? () => confirmItem("activities", a.id, a.title) : false}
               cost={fmt(a.cost_ron)}
               perPerson={ppLabel(a.cost_ron, a.assignments, participants, cur)}
               info={assignmentLine(a.assignments, "pin", cur)}
@@ -720,8 +743,12 @@ const updatedLabel = (by?: string | null, at?: string | null) =>
     ? `Updated by ${by} · ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
     : null;
 
-function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info, paidInfo, original, image, onOpen, onSwipeLeft }: {
+function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info, paidInfo, original, image, planStatus, onConfirm, onOpen, onSwipeLeft }: {
   title: string;
+  /** Draft/confirmed workflow state; drafts get a chip + confirm button. */
+  planStatus?: string | null;
+  /** Confirm this draft (editors only; false/undefined hides the button). */
+  onConfirm?: (() => void) | false;
   /** Main image of the entry (booking photo / activity photo), if any. */
   image?: string | null;
   subtitle?: string | null;
@@ -845,11 +872,32 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
             edge, baselines aligned. Works on every width, nothing truncates. */}
         <div className="mt-auto flex items-end justify-between gap-3 border-t border-foreground/8 pt-2.5">
           <div className="flex min-w-0 flex-col items-start gap-1">
-            {badge && (
-              <span className="w-fit rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium capitalize text-accent">
-                {badge}
-              </span>
-            )}
+            <span className="flex flex-wrap items-center gap-1.5">
+              {badge && (
+                <span className="w-fit rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium capitalize text-accent">
+                  {badge}
+                </span>
+              )}
+              {planStatus === "draft" && (
+                <span className="w-fit rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning">
+                  Draft
+                </span>
+              )}
+              {planStatus === "draft" && onConfirm && (
+                <button
+                  type="button"
+                  title="Confirm this item"
+                  onClick={(e) => {
+                    // Don't trigger the card's tap-to-edit gesture.
+                    e.stopPropagation();
+                    onConfirm();
+                  }}
+                  className="flex cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-600 transition hover:bg-emerald-500/25"
+                >
+                  <Icon name="check" /> Confirm
+                </button>
+              )}
+            </span>
             {meta && <span className="text-sm leading-snug text-muted">{meta}</span>}
           </div>
           <span className="flex shrink-0 flex-col items-end text-right leading-tight">

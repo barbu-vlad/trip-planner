@@ -46,6 +46,7 @@ export class CostsService {
   }
 
   async create(cfg: EntityConfig, tripId: number, body: Record<string, any>, user: ActorUser | null) {
+    this.validatePlanStatus(body);
     const cols = cfg.fields.filter((f) => body?.[f] !== undefined);
     cols.push("trip_id");
     const vals = cols.map((f) => (f === "trip_id" ? tripId : normalize(f, body[f])));
@@ -71,6 +72,7 @@ export class CostsService {
     body: Record<string, any>,
     user: ActorUser | null
   ) {
+    this.validatePlanStatus(body);
     const cols = cfg.fields.filter((f) => body?.[f] !== undefined);
     if (!cols.length) throw new BadRequestException("No fields to update");
     // Stamp the last editor on every update.
@@ -111,9 +113,19 @@ export class CostsService {
     return { ok: true };
   }
 
+  /** plan_status only accepts the two workflow states (DB CHECK mirrors it). */
+  private validatePlanStatus(body: Record<string, any> | undefined) {
+    const v = body?.plan_status;
+    if (v !== undefined && v !== null && v !== "draft" && v !== "confirmed")
+      throw new BadRequestException("plan_status must be 'draft' or 'confirmed'");
+  }
+
   /**
    * Replace one item's per-user list. `kind`: "assignments" (who bears the
    * cost) or "payers" (who actually paid — Splitwise-style settlement).
+   * Recording at least one payer also confirms the item (draft → confirmed):
+   * money actually changed hands, so the booking is settled. Removing payers
+   * never un-confirms an item.
    */
   async putRelations(
     cfg: EntityConfig,
@@ -151,6 +163,13 @@ export class CostsService {
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (entity, entity_id, user_id) DO UPDATE SET ${amountCol} = EXCLUDED.${amountCol}`,
         [cfg.table, itemId, userId, amount]
+      );
+    }
+    // Payers recorded → the item is confirmed automatically.
+    if (isPayers && list.length) {
+      await this.db.query(
+        `UPDATE ${cfg.table} SET plan_status = 'confirmed' WHERE id = $1 AND trip_id = $2`,
+        [itemId, tripId]
       );
     }
     await this.audit.log(user, {

@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { TimelineAccordion } from "@/components/TimelineAccordion";
 import EditLink from "@/components/EditLink";
 import { ChatAssistant } from "@/components/ChatAssistant";
+import { ShareModal } from "@/components/ShareModal";
 import Reveal from "@/components/Reveal";
 import { fmtDate, money, tripDateLabel } from "@/lib/types";
 import type { Accommodation, Activity, Flight, Transport } from "@/lib/types";
@@ -28,11 +29,25 @@ type TimelineEvent = {
   order: number;
   kind: EventType;
   node: ReactNode;
+  /** Draft/confirmed workflow state of the underlying item. */
+  status?: string | null;
   /** Key of the routed waypoint this event corresponds to (flights have no
    *  coordinates, so they carry none). Used to attach the driving leg that
    *  arrives at this event. */
   wpKey?: string;
 };
+
+/** Workflow state filter shared by the itinerary and the map. */
+type StatusFilter = "all" | "confirmed" | "draft";
+
+/** Small amber chip shown on timeline cards whose item is still a draft. */
+function DraftChip({ status }: { status?: string | null }) {
+  return status === "draft" ? (
+    <Chip size="sm" color="warning" variant="soft">
+      Draft
+    </Chip>
+  ) : null;
+}
 
 
 
@@ -80,6 +95,8 @@ export default function ItineraryPage() {
   const editable = canEdit(slug);
   // Event kinds currently hidden by the type filter (empty = show all).
   const [hiddenTypes, setHiddenTypes] = useState<Set<EventType>>(new Set());
+  // Draft/confirmed filter — "all" shows everything.
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const toggleType = (kind: EventType) =>
     setHiddenTypes((prev) => {
       const next = new Set(prev);
@@ -201,15 +218,16 @@ export default function ItineraryPage() {
       date: f.flight_date,
       order: isDeparture && !isArrival ? 4 : 0,
       kind: "flight",
+      status: f.plan_status,
       node: <FlightCard flight={f} editHref={editHref("flights", f.id)} />,
     });
   }
 
   for (const a of accommodations) {
     if (a.check_out)
-      events.push({ date: a.check_out, order: 1, kind: "checkout", wpKey: `checkout-${a.id}`, node: <CheckOutCard stay={a} editHref={editHref("accommodations", a.id)} /> });
+      events.push({ date: a.check_out, order: 1, kind: "checkout", status: a.plan_status, wpKey: `checkout-${a.id}`, node: <CheckOutCard stay={a} editHref={editHref("accommodations", a.id)} /> });
     if (a.check_in)
-      events.push({ date: a.check_in, order: 3, kind: "checkin", wpKey: `checkin-${a.id}`, node: <CheckInCard stay={a} editHref={editHref("accommodations", a.id)} /> });
+      events.push({ date: a.check_in, order: 3, kind: "checkin", status: a.plan_status, wpKey: `checkin-${a.id}`, node: <CheckInCard stay={a} editHref={editHref("accommodations", a.id)} /> });
   }
 
   for (const act of activities) {
@@ -217,6 +235,7 @@ export default function ItineraryPage() {
       date: act.activity_date,
       order: 2,
       kind: "activity",
+      status: act.plan_status,
       wpKey: `activity-${act.id}`,
       node: <ActivityCard activity={act} stay={stayOn(act.activity_date)} editHref={editHref("activities", act.id)} />,
     });
@@ -227,6 +246,7 @@ export default function ItineraryPage() {
       date: t.transport_date,
       order: 2,
       kind: "transport",
+      status: t.plan_status,
       wpKey: `transport-${t.id}`,
       node: <TransportCard transport={t} editHref={editHref("transports", t.id)} />,
     });
@@ -239,8 +259,12 @@ export default function ItineraryPage() {
     return x.date.localeCompare(y.date);
   });
 
-  // Apply the type filter before grouping into days.
-  const visibleEvents = events.filter((ev) => !hiddenTypes.has(ev.kind));
+  // Apply the type + status filters before grouping into days.
+  const visibleEvents = events.filter(
+    (ev) =>
+      !hiddenTypes.has(ev.kind) &&
+      (statusFilter === "all" || (ev.status ?? "confirmed") === statusFilter)
+  );
 
   // Group events into per-day sections: each day renders as one block with a
   // sticky date header, so the day stays visible while its events scroll
@@ -338,10 +362,13 @@ export default function ItineraryPage() {
               ))}
             </div>
           )}
-          <p className="max-w-xl text-sm text-muted">
-            Day-by-day timeline — flights, stays and activities sorted by date.
-            Tap a card to expand its photo and details.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="max-w-xl text-sm text-muted">
+              Day-by-day timeline — flights, stays and activities sorted by date.
+              Tap a card to expand its photo and details.
+            </p>
+            {editable && slug && <ShareModal slug={slug} />}
+          </div>
         </div>
       </Reveal>
 
@@ -418,6 +445,27 @@ export default function ItineraryPage() {
               Show all
             </button>
           )}
+        </div>
+      </Reveal>
+
+      {/* ---------- Status filter (draft / confirmed) ---------- */}
+      <Reveal>
+        <div
+          role="group"
+          aria-label="Filter timeline by status"
+          className="-mt-4 flex flex-wrap items-center gap-1.5"
+        >
+          {(["all", "confirmed", "draft"] as StatusFilter[]).map((sf) => (
+            <button
+              key={sf}
+              type="button"
+              onClick={() => setStatusFilter(sf)}
+              aria-pressed={statusFilter === sf}
+              className={filterChipCls(statusFilter === sf)}
+            >
+              {sf === "all" ? "All items" : sf === "confirmed" ? "Confirmed" : "Drafts"}
+            </button>
+          ))}
         </div>
       </Reveal>
 
@@ -561,6 +609,7 @@ function FlightCard({ flight: f, editHref }: { flight: Flight; editHref?: string
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-display text-base font-semibold">{f.code}</span>
         <span className="flex items-center gap-1.5">
+          <DraftChip status={f.plan_status} />
           <FlightStatusChip flight={f} />
           <Chip size="sm" color="accent" variant="soft">
             {f.airline}
@@ -633,9 +682,12 @@ function CheckOutCard({ stay: a, editHref }: { stay: Accommodation; editHref?: s
       subtitle={a.location}
       editHref={editHref}
       chips={
-        <Chip size="sm" variant="soft">
-          moving day
-        </Chip>
+        <>
+          <Chip size="sm" variant="soft">
+            moving day
+          </Chip>
+          <DraftChip status={a.plan_status} />
+        </>
       }
       image={a.image_url}
       imageCredit="Photo: Booking.com"
@@ -658,9 +710,12 @@ function CheckInCard({ stay: a, editHref }: { stay: Accommodation; editHref?: st
       subtitle={a.location}
       editHref={editHref}
       chips={
-        <Chip size="sm" variant="soft">
-          {NIGHT_LABEL(a.nights)}
-        </Chip>
+        <>
+          <Chip size="sm" variant="soft">
+            {NIGHT_LABEL(a.nights)}
+          </Chip>
+          <DraftChip status={a.plan_status} />
+        </>
       }
       image={a.image_url}
       imageCredit="Photo: Booking.com"
@@ -702,6 +757,7 @@ function ActivityCard({
         label: act.category || "activity",
       }}
       title={act.title}
+      chips={<DraftChip status={act.plan_status} />}
       editHref={editHref}
       image={act.image_url}
       imageCredit={
@@ -761,9 +817,12 @@ function TransportCard({ transport: t, editHref }: { transport: Transport; editH
       editHref={editHref}
       title={t.title}
       chips={
-        <Chip size="sm" variant="soft">
-          {money(t.cost_ron, cur)}
-        </Chip>
+        <>
+          <Chip size="sm" variant="soft">
+            {money(t.cost_ron, cur)}
+          </Chip>
+          <DraftChip status={t.plan_status} />
+        </>
       }
       image={t.image_url}
       updated={updatedLabel(t.updated_by, t.updated_at)}

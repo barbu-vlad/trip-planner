@@ -19,6 +19,8 @@ export interface Accommodation {
   /** Last editor (username) and when the entry was last changed. */
   updated_by?: string | null;
   updated_at?: string | null;
+  /** Draft/confirmed workflow state — new items start as draft. */
+  plan_status?: "draft" | "confirmed" | null;
   /** Per-user cost assignments (empty = shared by all participants). */
   assignments?: ItemAssignment[];
   /** Who actually paid for this item (settlement input). */
@@ -62,6 +64,8 @@ export interface Flight {
   sched_manual?: boolean | null;
   updated_by?: string | null;
   updated_at?: string | null;
+  /** Draft/confirmed workflow state — new items start as draft. */
+  plan_status?: "draft" | "confirmed" | null;
   /** Per-user cost assignments (empty = shared by all participants). */
   assignments?: ItemAssignment[];
   /** Who actually paid for this item (settlement input). */
@@ -104,6 +108,8 @@ export interface Transport {
   sort_order: number | null;
   updated_by?: string | null;
   updated_at?: string | null;
+  /** Draft/confirmed workflow state — new items start as draft. */
+  plan_status?: "draft" | "confirmed" | null;
   assignments?: ItemAssignment[];
   /** Who actually paid for this item (settlement input). */
   payers?: ItemPayer[];
@@ -130,6 +136,8 @@ export interface Activity {
   source_url?: string | null;
   updated_by?: string | null;
   updated_at?: string | null;
+  /** Draft/confirmed workflow state — new items start as draft. */
+  plan_status?: "draft" | "confirmed" | null;
   /** Per-user cost assignments (empty = shared by all participants). */
   assignments?: ItemAssignment[];
   /** Who actually paid for this item (settlement input). */

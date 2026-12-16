@@ -1,4 +1,6 @@
 const BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+/** Exposed for unauthenticated callers (the public share pages). */
+export const API_BASE = BASE;
 const TOKEN_KEY = "trip_planner_admin_token";
 
 export class ApiError extends Error {

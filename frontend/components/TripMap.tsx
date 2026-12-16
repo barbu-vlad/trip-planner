@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Card } from "@heroui/react";
@@ -8,6 +8,8 @@ import { Skeleton } from "@/components/Skeleton";
 import { useTripData } from "../lib/useTripData";
 import { fmtDate, money, tripDateLabel } from "../lib/types";
 import { useTrip } from "../lib/trip";
+import { useAuth } from "../lib/auth";
+import { seedAssistant } from "../lib/assistantBus";
 import Reveal from "./Reveal";
 import { Icon, faSvg, type IconName } from "./Icon";
 
@@ -80,7 +82,10 @@ const navLinks = (leg: LegInfo) => {
 
 export default function TripMap() {
   const { accommodations, transports, activities, loading } = useTripData();
-  const { trip } = useTrip();
+  const { trip, slug } = useTrip();
+  const { canEdit } = useAuth();
+  /** Only trip editors get the "add activity" affordances on the map. */
+  const editable = canEdit(slug);
   const cur = trip?.currency || "RON";
   const mapEl = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -93,13 +98,157 @@ export default function TripMap() {
    *  marker also stays visible when a shown leg starts/ends at its
    *  coordinates (e.g. the airport, which has no date of its own). */
   const markerDaysRef = useRef<
-    { marker: L.Marker; days: Set<string>; lat: number; lng: number }[]
+    {
+      marker: L.Marker;
+      days: Set<string>;
+      lat: number;
+      lng: number;
+      /** Draft/confirmed workflow state of the underlying item. */
+      status?: string | null;
+    }[]
   >([]);
   const [legs, setLegs] = useState<LegInfo[]>([]);
   const [routing, setRouting] = useState(false);
   const [activeLeg, setActiveLeg] = useState<number | null>(null);
   /** Selected day filter: null = show all days. */
   const [dayFilter, setDayFilter] = useState<string | null>(null);
+  /** Draft/confirmed marker filter — mirrors the itinerary page filter. */
+  const [statusFilter, setStatusFilter] = useState<"all" | "confirmed" | "draft">("all");
+  /** True when an item's workflow state passes the current status filter. */
+  const statusOk = useCallback(
+    (st?: string | null) => statusFilter === "all" || (st ?? "confirmed") === statusFilter,
+    [statusFilter]
+  );
+
+  /* ---------- Map search + "add activity here" ---------- */
+  const [searchQ, setSearchQ] = useState("");
+  const [hits, setHits] = useState<PlaceHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  /** Guards against out-of-order debounced Nominatim responses. */
+  const searchSeqRef = useRef(0);
+  /** Temporary marker + popup for search results / clicked map points. */
+  const tempMarkerRef = useRef<L.Marker | null>(null);
+  const tempPopupRef = useRef<L.Popup | null>(null);
+
+  /** Drop the temporary "add here" marker/popup (new search, new click…). */
+  const clearTempPin = useCallback(() => {
+    tempPopupRef.current?.remove();
+    tempPopupRef.current = null;
+    tempMarkerRef.current?.remove();
+    tempMarkerRef.current = null;
+  }, []);
+
+  /**
+   * Place a temporary pin at lat/lng with an "Add activity here" button
+   * (editors only). Clicking it seeds the chat assistant with a ready-made
+   * message — the user attaches photos/details there and confirms the
+   * proposal card, which goes through the normal activities CRUD API.
+   */
+  const showAddHere = useCallback(
+    (lat: number, lng: number, name?: string) => {
+      const map = mapRef.current;
+      if (!map) return;
+      clearTempPin();
+      const icon = L.divIcon({
+        className: "",
+        html: `<div class="trip-marker" style="background:#B06000">${faSvg("star", {
+          size: 12,
+        })}</div>`,
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
+      });
+      const marker = L.marker([lat, lng], { icon }).addTo(map);
+      tempMarkerRef.current = marker;
+      const label = (name || "").trim() || `Point ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      const popup = L.popup({ closeButton: true, offset: [0, -14], autoPanPadding: [40, 40] })
+        .setLatLng([lat, lng])
+        .setContent(`
+          <strong>${escapeHtml(label)}</strong>
+          ${name ? "" : `<br>${lat.toFixed(5)}, ${lng.toFixed(5)}`}
+          ${
+            editable
+              ? `<div style="margin-top:8px"><button type="button" data-add-activity style="background:#B06000;color:#fff;border:none;border-radius:9999px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer">➕ Add activity here</button></div>`
+              : ""
+          }
+        `)
+        .addTo(map);
+      tempPopupRef.current = popup;
+      popup.getElement()?.querySelector("[data-add-activity]")?.addEventListener("click", () => {
+        seedAssistant(
+          `Add an activity at "${label}" (lat ${lat}, lng ${lng}). ` +
+            "I can attach photos and add details right here — ask me for anything missing " +
+            "(title, date, category, cost) before proposing it."
+        );
+        clearTempPin();
+      });
+    },
+    [clearTempPin, editable]
+  );
+
+  // The Leaflet click handler is registered once in the init effect; keep a
+  // ref to the latest version so it sees current editable/showAddHere.
+  const addHereRef = useRef(showAddHere);
+  useEffect(() => {
+    addHereRef.current = showAddHere;
+  }, [showAddHere]);
+  const editableRef = useRef(editable);
+  useEffect(() => {
+    editableRef.current = editable;
+  }, [editable]);
+
+  // Debounced geocoding via Nominatim (OpenStreetMap — the same data source
+  // as the map tiles; keyless and CORS-enabled).
+  useEffect(() => {
+    const q = searchQ.trim();
+    if (q.length < 3) {
+      setHits([]);
+      setSearching(false);
+      return;
+    }
+    const seq = ++searchSeqRef.current;
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(
+            q
+          )}`,
+          { headers: { "Accept-Language": "en,ro" } }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: any[] = await res.json();
+        if (seq !== searchSeqRef.current) return; // a newer query won
+        setHits(
+          data
+            .filter((r) => r && r.lat != null && r.lon != null)
+            .map((r) => ({
+              name: String(r.name || String(r.display_name || "").split(",")[0] || "Place"),
+              detail: String(r.display_name || ""),
+              lat: Number(r.lat),
+              lng: Number(r.lon),
+            }))
+        );
+      } catch {
+        if (seq === searchSeqRef.current) setHits([]);
+      } finally {
+        if (seq === searchSeqRef.current) setSearching(false);
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [searchQ]);
+
+  /** Search result picked: fly there and offer to add an activity. */
+  const chooseHit = useCallback(
+    (h: PlaceHit) => {
+      setSearchOpen(false);
+      setHits([]);
+      setSearchQ(h.name);
+      mapRef.current?.flyTo([h.lat, h.lng], 14, { duration: 0.8 });
+      showAddHere(h.lat, h.lng, h.name);
+    },
+    [showAddHere]
+  );
 
   /** Chronological list of the days that have legs, for the filter chips. */
   const days = useMemo(() => {
@@ -175,9 +324,20 @@ export default function TripMap() {
   useEffect(() => {
     if (loading || !mapEl.current || mapRef.current) return;
 
-    const map = L.map(mapEl.current).setView([57.0, -5.0], 6);
+    const map = L.map(mapEl.current, { zoomControl: false })
+      .setView([57.0, -5.0], 6);
     mapRef.current = map;
     markerDaysRef.current = [];
+    // Bottom-right so the zoom buttons never sit under the search overlay.
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+
+    // Click anywhere on the map (editors only) → temporary pin with the
+    // "Add activity here" button. Leaflet doesn't fire click after a drag,
+    // so panning never drops a pin by accident.
+    map.on("click", (e: L.LeafletMouseEvent) => {
+      if (!editableRef.current) return;
+      addHereRef.current(e.latlng.lat, e.latlng.lng);
+    });
 
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
@@ -205,6 +365,8 @@ export default function TripMap() {
       days: new Set(),
       lat: AIRPORT.lat,
       lng: AIRPORT.lng,
+      // The airport is a fixed point of the plan — never a draft.
+      status: "confirmed",
     });
     bounds.extend([AIRPORT.lat, AIRPORT.lng]);
 
@@ -278,6 +440,7 @@ export default function TripMap() {
         days: stayDays,
         lat: g.lat,
         lng: g.lng,
+        status: stays[g.indices[0]].plan_status,
       });
       bounds.extend([g.lat, g.lng]);
     }
@@ -305,6 +468,7 @@ export default function TripMap() {
         days: act.activity_date ? new Set([act.activity_date]) : new Set(),
         lat: act.lat,
         lng: act.lng,
+        status: act.plan_status,
       });
       bounds.extend([act.lat, act.lng]);
     }
@@ -332,6 +496,7 @@ export default function TripMap() {
         days: t.transport_date ? new Set([t.transport_date]) : new Set(),
         lat: t.lat,
         lng: t.lng,
+        status: t.plan_status,
       });
       bounds.extend([t.lat, t.lng]);
     }
@@ -361,8 +526,10 @@ export default function TripMap() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    for (const { marker, days, lat, lng } of markerDaysRef.current) {
-      let show = !dayFilter || days.has(dayFilter);
+    for (const { marker, days, lat, lng, status } of markerDaysRef.current) {
+      let show =
+        (statusFilter === "all" || (status ?? "confirmed") === statusFilter) &&
+        (!dayFilter || days.has(dayFilter));
       if (!show && dayFilter)
         show = visibleLegs.some(
           (l) =>
@@ -373,7 +540,7 @@ export default function TripMap() {
       if (show && !onMap) marker.addTo(map);
       else if (!show && onMap) marker.remove();
     }
-  }, [dayFilter, loading, visibleLegs]);
+  }, [dayFilter, statusFilter, loading, visibleLegs]);
 
   useEffect(() => {
     if (loading) return;
@@ -407,6 +574,7 @@ export default function TripMap() {
     const events: { date: string | null; order: number; wp: WP }[] = [];
     for (const s of stays) {
       if (s.lat == null || s.lng == null) continue;
+      if (!statusOk(s.plan_status)) continue;
       const base = { name: s.name, lat: s.lat, lng: s.lng, date: null as string | null };
       if (s.check_out)
         events.push({ date: s.check_out, order: 1, wp: { ...base, date: s.check_out } });
@@ -415,6 +583,7 @@ export default function TripMap() {
     }
     for (const act of activities) {
       if (act.lat == null || act.lng == null) continue;
+      if (!statusOk(act.plan_status)) continue;
       events.push({
         date: act.activity_date,
         order: 2,
@@ -423,6 +592,7 @@ export default function TripMap() {
     }
     for (const t of transports) {
       if (t.lat == null || t.lng == null) continue;
+      if (!statusOk(t.plan_status)) continue;
       events.push({
         date: t.transport_date,
         order: 2,
@@ -542,7 +712,7 @@ export default function TripMap() {
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [loading, activities, transports, stays]);
+  }, [loading, activities, transports, stays, statusOk]);
 
   /**
    * Draw one polyline per leg (blue), honouring the day filter: when a day
@@ -775,6 +945,8 @@ export default function TripMap() {
             Every stop of the itinerary on one map, with the best driving route
             between them (OSRM). Pick a day, then tap a segment or a row to
             highlight it on the map.
+            {editable &&
+              " Search a place or click any point to add an activity there via the assistant."}
           </p>
         </div>
       </Reveal>
@@ -823,11 +995,98 @@ export default function TripMap() {
         </div>
       )}
 
+      {/* Status filter: show only confirmed or only draft items (same
+          states as the itinerary page filter). */}
+      <div
+        role="group"
+        aria-label="Filter map by status"
+        className="-mt-3 flex flex-wrap items-center gap-1.5"
+      >
+        {(["all", "confirmed", "draft"] as const).map((sf) => (
+          <button
+            key={sf}
+            type="button"
+            onClick={() => setStatusFilter(sf)}
+            aria-pressed={statusFilter === sf}
+            className={chipCls(statusFilter === sf)}
+          >
+            {sf === "all" ? "All items" : sf === "confirmed" ? "Confirmed" : "Drafts"}
+          </button>
+        ))}
+      </div>
+
       <Reveal>
-        <Card className="overflow-hidden p-0">
-          <div ref={mapEl} className="h-[60vh] min-h-[380px] w-full" />
+        <Card className="overflow-visible p-0">
+          <div className="relative">
+            <div ref={mapEl} className="h-[60vh] min-h-[380px] w-full overflow-hidden rounded-2xl" />
+            {/* Place search (Nominatim/OSM) — picking a result flies there and
+                offers "Add activity here" for trip editors. */}
+            <div className="absolute left-3 right-3 top-3 z-[1000] sm:right-auto sm:w-80">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (hits.length) chooseHit(hits[0]);
+                }}
+                className="flex items-center gap-2 rounded-2xl border border-foreground/15 bg-background/95 px-3 py-2 shadow-lg backdrop-blur"
+              >
+                <Icon name="compass" className="shrink-0 text-muted" />
+                <input
+                  value={searchQ}
+                  onChange={(e) => {
+                    setSearchQ(e.target.value);
+                    setSearchOpen(true);
+                  }}
+                  onFocus={() => setSearchOpen(true)}
+                  placeholder="Search a place…"
+                  aria-label="Search places on the map"
+                  className="w-full bg-transparent text-sm outline-none placeholder:text-muted"
+                />
+                {searchQ && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearchQ("");
+                      setHits([]);
+                      setSearchOpen(false);
+                    }}
+                    className="flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-[11px] text-muted hover:bg-foreground/20"
+                  >
+                    ×
+                  </button>
+                )}
+              </form>
+              {searchOpen && (searching || hits.length > 0 || searchQ.trim().length >= 3) && (
+                <div className="mt-2 overflow-hidden rounded-2xl border border-foreground/15 bg-background/95 shadow-lg">
+                  {searching && !hits.length && (
+                    <div className="px-3 py-2 text-xs text-muted">Searching…</div>
+                  )}
+                  {!searching && !hits.length && (
+                    <div className="px-3 py-2 text-xs text-muted">No places found</div>
+                  )}
+                  {hits.map((h, i) => (
+                    <button
+                      key={`${h.lat},${h.lng},${i}`}
+                      type="button"
+                      onClick={() => chooseHit(h)}
+                      className="block w-full cursor-pointer px-3 py-2 text-left transition-colors hover:bg-foreground/8"
+                    >
+                      <span className="block truncate text-sm font-medium">{h.name}</span>
+                      <span className="block truncate text-xs text-muted">{h.detail}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </Card>
       </Reveal>
+      {editable && (
+        <p className="text-xs text-muted">
+          Tip: click any point on the map — or search a place — to add an
+          activity there with the assistant (photos and details go in the chat).
+        </p>
+      )}
 
       {/* ---------- Overall driving stats (map ↔ accordions) ---------- */}
       {legs.length > 0 && (
@@ -1051,6 +1310,23 @@ export default function TripMap() {
       )}
     </div>
   );
+}
+
+/** Escape a string for safe interpolation into Leaflet popup HTML. */
+function escapeHtml(s: string): string {
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+/** A Nominatim search hit for the map search box. */
+interface PlaceHit {
+  name: string;
+  detail: string;
+  lat: number;
+  lng: number;
 }
 
 function formatDuration(minutes: number) {

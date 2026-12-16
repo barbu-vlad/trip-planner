@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "reac
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useTrip } from "@/lib/trip";
+import { onAssistantSeed } from "@/lib/assistantBus";
 import { useRates, convert } from "@/lib/rates";
 import { Icon, type IconName } from "@/components/Icon";
 
@@ -202,6 +203,18 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     if (open) endRef.current?.scrollIntoView({ block: "end" });
   }, [messages, busy, open]);
 
+  // The trip map can seed this assistant (e.g. "Add activity here" from a
+  // clicked point or search result): open the panel with the message ready
+  // in the input so the user can attach photos/details and hit send.
+  useEffect(() => {
+    return onAssistantSeed((seed) => {
+      setOpen(true);
+      setInput(seed.text);
+      // Focus once the panel has rendered.
+      window.setTimeout(() => taRef.current?.focus(), 80);
+    });
+  }, []);
+
   const addFiles = useCallback(async (files: FileList | File[]) => {
     const nextImages: string[] = [];
     const nextPdfs: { name: string; dataUrl: string }[] = [];
@@ -340,6 +353,20 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     [messages, slug, trip, rates, onChanged]
   );
 
+  /** Apply every not-yet-added proposal of one message in order — the
+   *  "Add all" button for batch replies (pasted itineraries, long lists). */
+  const addAll = useCallback(
+    async (msgIdx: number) => {
+      const m = messages[msgIdx];
+      if (!m?.proposals?.length) return;
+      for (let i = 0; i < m.proposals.length; i++) {
+        if (m.applied?.[i] === "done") continue;
+        await applyProposal(msgIdx, i);
+      }
+    },
+    [messages, applyProposal]
+  );
+
   if (!editable) return null;
 
   const currency = trip?.currency || "RON";
@@ -414,12 +441,19 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                   { icon: "star" as IconName, text: "A screenshot of a confirmation or receipt" },
                   { icon: "suitcase" as IconName, text: "A PDF booking confirmation (flights, hotels, rentals)" },
                   { icon: "pencil" as IconName, text: "Plain text — “wine tasting in Barolo, May 3, ~€40 pp”" },
+                  { icon: "mountain" as IconName, text: "A whole list — paste an itinerary from another AI and I'll add it item by item" },
+                  { icon: "pin" as IconName, text: "A pasted photo — to put a picture on a stay or activity" },
                 ].map((s) => (
                   <div key={s.text} className="flex items-center gap-2.5 rounded-xl border border-foreground/10 bg-foreground/4 px-3 py-2">
                     <Icon name={s.icon} className="shrink-0 text-accent" />
                     <span className="text-[13px]">{s.text}</span>
                   </div>
                 ))}
+                <p className="text-xs text-muted">
+                  <strong>Photos:</strong> Google Maps and booking links rarely carry images, so paste or
+                  attach the picture itself (you can also share a direct public image link ending in
+                  .jpg/.png/.webp — those parse safely).
+                </p>
                 <p className="text-xs text-muted">
                   Nothing is saved until you press <strong>Add</strong> on a suggestion.
                 </p>
@@ -460,6 +494,20 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                         {m.text}
                       </div>
                     </div>
+                    {/* Batch replies (pasted itineraries/lists): one tap adds
+                        every suggestion; hidden once all are applied. */}
+                    {m.proposals && m.proposals.length > 1 && m.applied?.some((s) => s !== "done") && (
+                      <div className="ml-9.5 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => addAll(mi)}
+                          className="rounded-full px-4 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
+                          style={{ background: "linear-gradient(135deg, #6750A4, #0B57D0)" }}
+                        >
+                          Add all {m.proposals.length}
+                        </button>
+                      </div>
+                    )}
                     {m.proposals?.map((p, pi) => {
                       const state = m.applied?.[pi] ?? "idle";
                       const meta = ENTITY_META[p.entity];
@@ -478,6 +526,13 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                         .filter(([k, v]) => !HIDDEN_FIELDS.has(k) && displayValue(v))
                         .slice(0, 8);
                       const imgUrl = displayValue(p.fields.image_url);
+                      // The assistant may write the description/details itself
+                      // (from its knowledge or link digests) — show it in full
+                      // below the field grid so the user can review it before
+                      // adding, instead of hiding it with the other long texts.
+                      const descText = displayValue(
+                        p.fields.description || p.fields.details
+                      );
                       return (
                         <div
                           key={pi}
@@ -512,7 +567,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                               </span>
                             )}
                           </div>
-                          {shown.length > 0 && (
+                          {(shown.length > 0 || descText) && (
                             <div className="grid grid-cols-2 gap-x-3 gap-y-1 px-3.5 py-2.5 text-[11px]">
                               {shown.map(([k, v]) => (
                                 <div key={k} className="min-w-0">
@@ -520,6 +575,12 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                                   <span className="break-words">{displayValue(v).slice(0, 60)}</span>
                                 </div>
                               ))}
+                              {descText && (
+                                <div className="col-span-2 border-t border-foreground/8 pt-1.5">
+                                  <span className="text-muted">Description: </span>
+                                  <span className="break-words leading-relaxed">{descText}</span>
+                                </div>
+                              )}
                             </div>
                           )}
                           <div className="flex items-center justify-end gap-2 border-t border-foreground/8 px-3.5 py-2">
@@ -661,7 +722,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                 if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
               }}
               rows={1}
-              placeholder="Paste a link, drop a screenshot or PDF, or type… (Shift+Enter = new line)"
+              placeholder="Paste a link, drop a photo/PDF, or type… (Shift+Enter = new line)"
               aria-label="Message the assistant"
               // py-2 + leading-5 makes one line of text exactly as tall as
               // the 36px send/attach buttons, so the placeholder sits centered
