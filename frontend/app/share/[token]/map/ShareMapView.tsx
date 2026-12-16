@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useShare, type ShareItem } from "@/lib/shareContext";
-import { fmtDate, money } from "@/lib/types";
 import { useRouteLegs } from "@/lib/useRouteLegs";
 import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
@@ -14,15 +13,13 @@ import { bulletMeta } from "@/components/TimelineBullet";
 /**
  * Read-only shared map: the trip's stays, activities and transports as
  * markers (draft ones get the gray halo), the driving route between them,
- * and the same global draft/confirmed filter as the app. Nothing interactive
- * beyond panning/zooming — no editing affordances at all.
+ * and the same global draft/confirmed filter as the app. Fully static for
+ * viewers — no panning, zooming, controls, popups or click handlers; the
+ * map frames the whole trip and is a picture, not a tool.
  */
 
 const markerHtml = (svg: string, bg: string, draft: boolean) =>
   `<div class="trip-marker${draft ? " trip-marker-draft" : ""}" style="background:${bg}">${svg}</div>`;
-
-const esc = (s: string) =>
-  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 export default function ShareMapView() {
   const { data } = useShare();
@@ -99,10 +96,19 @@ export default function ShareMapView() {
   // Init the map once.
   useEffect(() => {
     if (!mapEl.current || mapRef.current) return;
-    const map = L.map(mapEl.current, { zoomControl: false });
+    // Shared links get a fully static map: no dragging, pinch/scroll/double-
+    // click/box zoom, keyboard navigation, tap handlers or zoom controls.
+    const map = L.map(mapEl.current, {
+      zoomControl: false,
+      dragging: false,
+      touchZoom: false,
+      doubleClickZoom: false,
+      scrollWheelZoom: false,
+      boxZoom: false,
+      keyboard: false,
+    });
     mapRef.current = map;
     layerRef.current = L.layerGroup().addTo(map);
-    L.control.zoom({ position: "bottomright" }).addTo(map);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -123,62 +129,61 @@ export default function ShareMapView() {
     layer.clearLayers();
     const bounds = L.latLngBounds([]);
 
-    const popupFor = (item: ShareItem, when: string | null) =>
-      `<strong>${esc(item.title || item.name || "Item")}</strong>` +
-      (item.description ? `<br>${esc(item.description.slice(0, 160))}` : "") +
-      (when ? `<br>${when}` : "") +
-      (Number(item.cost_ron || 0) > 0 ? `<br>${money(item.cost_ron, cur)}` : "");
-
     for (const s of stays) {
       if (s.lat == null || s.lng == null) continue;
-      const when =
-        s.check_in && s.check_out ? `${fmtDate(s.check_in)} → ${fmtDate(s.check_out)}` : null;
       const m = L.marker([s.lat, s.lng], {
+        interactive: false,
         icon: L.divIcon({
           className: "",
           html: markerHtml(faSvg("bed", { size: 13 }), "#2563EB", s.plan_status === "draft"),
           iconSize: [30, 30],
           iconAnchor: [15, 15],
         }),
-      }).bindPopup(popupFor(s, when));
+      });
       layer.addLayer(m);
       bounds.extend([s.lat, s.lng]);
     }
     for (const a of acts) {
       if (a.lat == null || a.lng == null) continue;
-      const when = a.activity_date ? fmtDate(a.activity_date) : null;
       // Same bullet icon + tint as the itinerary rail (pin/mountain/compass/car).
       const actMeta = bulletMeta("activity", a.category);
       const m = L.marker([a.lat, a.lng], {
+        interactive: false,
         icon: L.divIcon({
           className: "",
           html: markerHtml(faSvg(actMeta.icon, { size: 12 }), actMeta.color, a.plan_status === "draft"),
           iconSize: [30, 30],
           iconAnchor: [15, 15],
         }),
-      }).bindPopup(popupFor(a, when));
+      });
       layer.addLayer(m);
       bounds.extend([a.lat, a.lng]);
     }
     for (const t of trans) {
       if (t.lat == null || t.lng == null) continue;
-      const when = t.transport_date ? fmtDate(t.transport_date) : null;
       // Same bullet icon + tint as the itinerary rail (taxi/ferry/train/bus/car).
       const trMeta = bulletMeta("transport", t.category);
       const m = L.marker([t.lat, t.lng], {
+        interactive: false,
         icon: L.divIcon({
           className: "",
           html: markerHtml(faSvg(trMeta.icon, { size: 12 }), trMeta.color, t.plan_status === "draft"),
           iconSize: [30, 30],
           iconAnchor: [15, 15],
         }),
-      }).bindPopup(popupFor(t, when));
+      });
       layer.addLayer(m);
       bounds.extend([t.lat, t.lng]);
     }
     if (line && line.length > 1) {
       layer.addLayer(
-        L.polyline(line, { color: "#2563EB", weight: 4, opacity: 0.65, dashArray: "1 7" })
+        L.polyline(line, {
+          color: "#2563EB",
+          weight: 4,
+          opacity: 0.65,
+          dashArray: "1 7",
+          interactive: false,
+        })
       );
     }
     if (bounds.isValid()) map.fitBounds(bounds, { padding: [40, 40] });
@@ -189,8 +194,8 @@ export default function ShareMapView() {
       <div className="flex flex-col gap-1">
         <StatusFilterChips />
         <p className="text-xs text-muted">
-          Read-only map — gray halos mark draft items. Map data © OpenStreetMap
-          contributors · routing by OSRM.
+          Read-only map — a static overview; gray halos mark draft items. Map
+          data © OpenStreetMap contributors · routing by OSRM.
         </p>
       </div>
       <div className="glass overflow-hidden rounded-2xl">
