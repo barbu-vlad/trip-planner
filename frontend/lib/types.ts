@@ -46,6 +46,8 @@ export interface Flight {
   arr_tz?: string | null;
   /** Printed flight time in minutes (time-zone aware). */
   duration_min?: number | null;
+  /** Aircraft type as printed on the booking (e.g. "Boeing 737-800"). */
+  aircraft?: string | null;
   cost_ron: number | string | null;
   notes: string | null;
   sort_order: number | null;

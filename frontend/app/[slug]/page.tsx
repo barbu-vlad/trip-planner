@@ -900,6 +900,7 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
   const depZone = zoneAbbr(f.dep_tz, f.flight_date);
   const arrZone = zoneAbbr(f.arr_tz, f.arr_date || f.flight_date);
   const logistics = [
+    f.aircraft,
     f.dep_terminal && `Terminal ${f.dep_terminal}`,
     f.dep_gate && `Gate ${f.dep_gate}`,
     f.arr_gate && `Arr. gate ${f.arr_gate}`,

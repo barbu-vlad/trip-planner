@@ -1467,6 +1467,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                       <>
                         {field("code", "Flight number")}
                         {field("airline", "Airline")}
+                        {field("aircraft", "Aircraft (e.g. Boeing 737-800)")}
                         {field("booking_ref", "Booking reference")}
                         {field("flight_date", "Departure date", "date")}
                         {field("arr_date", "Arrival date", "date")}
