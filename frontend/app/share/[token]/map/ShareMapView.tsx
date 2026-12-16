@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useShare, type ShareItem } from "@/lib/shareContext";
-import { useRouteLegs } from "@/lib/useRouteLegs";
+import { useRouteLegs, fmtDuration } from "@/lib/useRouteLegs";
 import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { faSvg } from "@/components/Icon";
@@ -17,6 +17,20 @@ import { bulletMeta } from "@/components/TimelineBullet";
  * viewers — no panning, zooming, controls, popups or click handlers; the
  * map frames the whole trip and is a picture, not a tool.
  */
+
+const dayLabel = (d: string) =>
+  new Date(`${d}T00:00:00`).toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+
+const chipCls = (active: boolean) =>
+  `inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm whitespace-nowrap transition-all ${
+    active
+      ? "bg-accent text-accent-foreground shadow-md shadow-accent/25"
+      : "bg-foreground/[0.05] hover:bg-foreground/[0.1] dark:bg-foreground/[0.08] dark:hover:bg-foreground/[0.14]"
+  }`;
 
 const markerHtml = (svg: string, bg: string, draft: boolean) =>
   `<div class="trip-marker${draft ? " trip-marker-draft" : ""}" style="background:${bg}">${svg}</div>`;
@@ -66,8 +80,22 @@ export default function ShareMapView() {
     }),
     [stays, acts, trans]
   );
-  const { waypoints } = useRouteLegs(routeArgs);
+  const { waypoints, legs } = useRouteLegs(routeArgs);
   const [line, setLine] = useState<[number, number][] | null>(null);
+
+  /* ---------- Segment list + day filter ----------
+     The chips filter ONLY the list below — the map above is a static
+     picture of the whole trip and never reacts to them. */
+  const [dayFilter, setDayFilter] = useState<string | null>(null);
+  const days = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of legs) if (l.date) set.add(l.date);
+    return [...set].sort();
+  }, [legs]);
+  const visibleLegs = useMemo(
+    () => (dayFilter ? legs.filter((l) => l.date === dayFilter) : legs),
+    [legs, dayFilter]
+  );
 
   useEffect(() => {
     if (waypoints.length < 2) {
@@ -201,6 +229,62 @@ export default function ShareMapView() {
       <div className="glass overflow-hidden rounded-2xl">
         <div ref={mapEl} className="h-[60vh] min-h-[380px] w-full" />
       </div>
+
+      {/* Day filter for the segment list only — the map stays static. */}
+      {days.length > 0 && (
+        <div
+          role="group"
+          aria-label="Filter segments by day"
+          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto"
+        >
+          <button
+            type="button"
+            onClick={() => setDayFilter(null)}
+            aria-pressed={dayFilter === null}
+            className={chipCls(dayFilter === null)}
+          >
+            All days
+          </button>
+          {days.map((d, i) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setDayFilter(dayFilter === d ? null : d)}
+              aria-pressed={dayFilter === d}
+              className={chipCls(dayFilter === d)}
+            >
+              <span className="font-semibold">Day {i + 1}</span>
+              <span className="text-xs opacity-75">· {dayLabel(d)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* The driving segments between the trip's stops — names only, the
+          map never reacts to the day filter. */}
+      {visibleLegs.length > 0 && (
+        <div className="glass overflow-hidden rounded-2xl">
+          <ul aria-label="Route segments" className="divide-y divide-foreground/8">
+            {visibleLegs.map((l, i) => (
+              <li
+                key={`${l.from}-${l.to}-${i}`}
+                className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
+              >
+                <span className="min-w-0 truncate">
+                  {l.from} <span className="text-muted">→</span> {l.to}
+                </span>
+                <span className="shrink-0 text-xs tabular-nums text-muted">
+                  {Math.round(l.km)} km · ~{fmtDuration(l.minutes)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="border-t border-foreground/8 px-3.5 py-2 text-xs text-muted">
+            The day filter only narrows this list — the map above always shows
+            the whole trip.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
