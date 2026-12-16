@@ -115,6 +115,11 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     };
   }, [drawerOpen]);
 
+  // Shared read-only trip views (/share/<token>…) bring their own chrome
+  // (ShareGate: password gate + Itinerary/Map/Costs nav) — skip the app
+  // header/drawer entirely so there is no double navigation.
+  if (pathname.startsWith("/share")) return <>{children}</>;
+
   return (
     <div className="flex min-h-screen flex-col">
       <header className="glass sticky top-0 z-50 shadow-[0_1px_2px_0_rgba(0,0,0,0.12)]">
