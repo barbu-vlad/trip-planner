@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button, Card, Chip } from "@heroui/react";
 import { Skeleton } from "@/components/Skeleton";
 import { useTripData } from "@/lib/useTripData";
@@ -115,6 +115,34 @@ export default function ItineraryPage() {
       else next.add(kind);
       return next;
     });
+  // Isolate: show ONLY this type (Alt/Ctrl/Cmd+click on desktop, long-press
+  // on touch). Tapping it again while it's the only one shown resets to all.
+  const isolateType = (kind: EventType) =>
+    setHiddenTypes((prev) => {
+      const others = new Set(TYPE_FILTERS.map((t) => t.kind).filter((k) => k !== kind));
+      const alreadyOnly =
+        prev.size === others.size && [...others].every((k) => prev.has(k));
+      return alreadyOnly ? new Set() : others;
+    });
+  // Long-press bookkeeping: the timer fires the isolate, and the flag eats
+  // the click that follows so it doesn't toggle the chip on top of it.
+  const longPressRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
+  const pressHandlers = (kind: EventType) => ({
+    onTouchStart: () => {
+      suppressClickRef.current = false;
+      longPressRef.current = window.setTimeout(() => {
+        suppressClickRef.current = true;
+        isolateType(kind);
+      }, 450);
+    },
+    onTouchEnd: () => {
+      if (longPressRef.current) window.clearTimeout(longPressRef.current);
+    },
+    onTouchMove: () => {
+      if (longPressRef.current) window.clearTimeout(longPressRef.current);
+    },
+  });
   // Deep link into the costs editor for one item: /<slug>/costs?edit=<kind>:<id>.
   const editHref = (kind: string, id: number) =>
     editable ? `/${slug}/costs?edit=${kind}:${id}` : undefined;
@@ -657,8 +685,17 @@ export default function ItineraryPage() {
               <button
                 key={tf.kind}
                 type="button"
-                onClick={() => toggleType(tf.kind)}
+                onClick={(e) => {
+                  if (suppressClickRef.current) {
+                    suppressClickRef.current = false;
+                    return;
+                  }
+                  if (e.altKey || e.metaKey || e.ctrlKey) isolateType(tf.kind);
+                  else toggleType(tf.kind);
+                }}
+                {...pressHandlers(tf.kind)}
                 aria-pressed={active}
+                title="Click to toggle · Alt+click (or long-press) to show only this"
                 className={filterChipCls(active)}
               >
                 <Icon name={tf.icon} /> {tf.label}
