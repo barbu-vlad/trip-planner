@@ -11,10 +11,14 @@
     "action": "/share-target",
     "method": "POST",
     "enctype": "multipart/form-data",
+    "accept": {
+      "image/*": [".png", ".jpg", ".jpeg", ".webp", ".gif"]
+    },
     "params": {
       "title": "title",
       "text": "text",
-      "url": "url"
+      "url": "url",
+      "files": ["media"]
     }
   },
   "icons": [
