@@ -284,16 +284,39 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     if (open) endRef.current?.scrollIntoView({ block: "end" });
   }, [messages, busy, open]);
 
-  // The trip map can seed this assistant (e.g. "Add activity here" from a
-  // clicked point or search result): open the panel with the message ready
-  // in the input so the user can attach photos/details and hit send.
+  // The trip map / shared-photo flow can seed this assistant (e.g. "Add
+  // activity here" or "create an item from this photo"): open the panel with
+  // the message (and any attached photo) ready in the input so the user only
+  // has to refine and hit send.
   useEffect(() => {
     return onAssistantSeed((seed) => {
       setOpen(true);
       setInput(seed.text);
+      if (seed.images?.length)
+        setImages((prev) => [...prev, ...seed.images!].slice(0, 4));
       // Focus once the panel has rendered.
       window.setTimeout(() => taRef.current?.focus(), 80);
     });
+  }, []);
+
+  // Pending seed from the shared-photo flow: that flow may navigate here
+  // (full page load) when the photo was shared on a page without an
+  // assistant, so it parks the seed in sessionStorage and this picks it up
+  // once the trip page — and with it the assistant — has mounted.
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("assistant-seed");
+      if (!raw) return;
+      sessionStorage.removeItem("assistant-seed");
+      const seed = JSON.parse(raw) as { slug?: string; text?: string; images?: string[] };
+      if (!seed.text || (seed.slug && seed.slug !== slug)) return;
+      setOpen(true);
+      setInput(seed.text);
+      if (seed.images?.length) setImages(seed.images);
+    } catch {
+      /* corrupt seed — ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const addFiles = useCallback(async (files: FileList | File[]) => {

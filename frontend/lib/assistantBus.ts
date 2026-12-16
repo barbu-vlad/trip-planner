@@ -11,6 +11,9 @@
 export interface AssistantSeed {
   /** Pre-filled message placed in the assistant input (not sent yet). */
   text: string;
+  /** Photos attached to the input as data URLs (e.g. a photo shared into
+   *  the PWA that should become a NEW item's picture). */
+  images?: string[];
 }
 
 type Handler = (seed: AssistantSeed) => void;
@@ -26,6 +29,6 @@ export function onAssistantSeed(fn: Handler): () => void {
 }
 
 /** Fire a seed at the mounted assistant (no-op when none is mounted). */
-export function seedAssistant(text: string): void {
-  handler?.({ text });
+export function seedAssistant(text: string, images?: string[]): void {
+  handler?.({ text, images });
 }
