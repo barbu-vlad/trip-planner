@@ -47,12 +47,13 @@ export class NearbyService {
     );
   }
 
-  /** Cached POI elements for a point; throws when Overpass stays unreachable. */
+  /** Cached POI elements for a point; throws when Overpass stays unreachable
+   *  and we have nothing cached for the cell. */
   async getNearby(
     lat: number,
     lng: number,
     radius: number
-  ): Promise<{ elements: unknown[]; cached: boolean }> {
+  ): Promise<{ elements: unknown[]; cached: boolean; stale?: boolean }> {
     // ~100 m grid cell — cache hits for "the same spot" clicks without
     // storing per-pixel keys.
     const key = `${lat.toFixed(3)},${lng.toFixed(3)},${radius}`;
@@ -60,7 +61,16 @@ export class NearbyService {
     if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
       return { elements: hit.elements, cached: true };
     }
-    const elements = await this.fetchOverpass(this.queryFor(lat, lng, radius));
+    let elements: unknown[];
+    try {
+      elements = await this.fetchOverpass(this.queryFor(lat, lng, radius));
+    } catch (e) {
+      // Overpass unreachable (capacity 502s, broken mirrors) — serve the last
+      // known result for this cell if we have one. POI data changes slowly;
+      // slightly stale beats "nearby search unavailable".
+      if (hit) return { elements: hit.elements, cached: true, stale: true };
+      throw e;
+    }
     this.cache.set(key, { at: Date.now(), elements });
     // Evict oldest entries beyond the cap (Map iterates in insertion order).
     while (this.cache.size > CACHE_MAX) {
