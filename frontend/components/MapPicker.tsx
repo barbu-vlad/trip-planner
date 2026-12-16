@@ -14,6 +14,12 @@ export interface LatLng {
 interface MapPickerProps {
   value: LatLng | null;
   onChange: (point: LatLng | null) => void;
+  /**
+   * The position as saved in the database when the editor opened. Drawn as
+   * a muted pin and one click away via "Revert to saved" — clicking the map
+   * never destroys it, so an accidental tap can't lose the original spot.
+   */
+  initialValue?: LatLng | null;
   /** Default center when no point is set yet. */
   center?: [number, number];
   zoom?: number;
@@ -25,9 +31,20 @@ interface MapPickerProps {
 // automatically, which satisfies their usage policy for light interactive use.
 const NOMINATIM = "https://nominatim.openstreetmap.org/search";
 
+const markerIcon = (bg: string) =>
+  L.divIcon({
+    className: "",
+    html: `<div class="trip-marker" style="background:${bg}">${faSvg("pin", {
+      size: 14,
+    })}</div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 15],
+  });
+
 export default function MapPicker({
   value,
   onChange,
+  initialValue = null,
   center = [56.5, -4.5], // Scotland by default
   zoom = 7,
   height = 320,
@@ -36,19 +53,22 @@ export default function MapPicker({
   const mapEl = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const pendingRef = useRef<L.Marker | null>(null);
+  const savedRef = useRef<L.Marker | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<NominatimResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  // A candidate position from a map click / marker drag — NOT committed
+  // until the user confirms. The saved value stays untouched meanwhile.
+  const [pending, setPending] = useState<LatLng | null>(null);
 
-  const pinIcon = L.divIcon({
-    className: "",
-    html: `<div class="trip-marker" style="background:#0F766E">${faSvg("pin", {
-      size: 14,
-    })}</div>`,
-    iconSize: [30, 30],
-    iconAnchor: [15, 15],
-  });
+  const pinIcon = markerIcon("#0F766E");
+  const pendingIcon = markerIcon("#B45309");
+  const savedIcon = markerIcon("#6B7280");
+
+  const samePoint = (a: LatLng | null, b: LatLng | null) =>
+    !!a && !!b && Math.abs(a.lat - b.lat) < 1e-9 && Math.abs(a.lng - b.lng) < 1e-9;
 
   // Init map once.
   useEffect(() => {
@@ -63,9 +83,10 @@ export default function MapPicker({
         '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(map);
 
-    // Click anywhere to drop/move the pin.
+    // Clicking the map proposes a position — the user confirms it below the
+    // map. An accidental tap can never overwrite the saved spot.
     map.on("click", (e: L.LeafletMouseEvent) => {
-      setPoint({ lat: e.latlng.lat, lng: e.latlng.lng }, false);
+      setPending({ lat: e.latlng.lat, lng: e.latlng.lng });
     });
 
     // The map lives inside a modal that animates in; Leaflet can measure the
@@ -77,11 +98,15 @@ export default function MapPicker({
       map.remove();
       mapRef.current = null;
       markerRef.current = null;
+      pendingRef.current = null;
+      savedRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep the marker + map centered in sync with the incoming value.
+  // Keep the committed marker in sync with the incoming value. Dragging the
+  // marker proposes a position too: the pin snaps back and the candidate
+  // appears as the amber pending marker until confirmed.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -102,7 +127,10 @@ export default function MapPicker({
       }).addTo(map);
       markerRef.current.on("dragend", () => {
         const p = markerRef.current!.getLatLng();
-        setPoint({ lat: p.lat, lng: p.lng }, false);
+        // Snap the committed pin back; the drop point becomes the pending
+        // candidate (amber marker + confirm bar).
+        markerRef.current!.setLatLng([value.lat, value.lng]);
+        setPending({ lat: p.lat, lng: p.lng });
       });
     }
     // Don't recenter the map on every external change to avoid fighting the
@@ -110,8 +138,47 @@ export default function MapPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value?.lat, value?.lng]);
 
-  const setPoint = (point: LatLng, recenter = true) => {
+  // The pending (unconfirmed) candidate marker.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (!pending) {
+      pendingRef.current?.remove();
+      pendingRef.current = null;
+      return;
+    }
+    const latlng: L.LatLngExpression = [pending.lat, pending.lng];
+    if (pendingRef.current) pendingRef.current.setLatLng(latlng);
+    else pendingRef.current = L.marker(latlng, { icon: pendingIcon }).addTo(map);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending?.lat, pending?.lng]);
+
+  // The muted "saved position" marker — shown whenever the current value has
+  // drifted from the database position, so reverting is always one click.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const show =
+      initialValue != null && !samePoint(initialValue, value) && !samePoint(initialValue, pending);
+    if (!show) {
+      savedRef.current?.remove();
+      savedRef.current = null;
+      return;
+    }
+    const latlng: L.LatLngExpression = [initialValue!.lat, initialValue!.lng];
+    if (savedRef.current) savedRef.current.setLatLng(latlng);
+    else
+      savedRef.current = L.marker(latlng, {
+        icon: savedIcon,
+        zIndexOffset: -500,
+        opacity: 0.75,
+      }).addTo(map);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialValue?.lat, initialValue?.lng, value?.lat, value?.lng, pending?.lat, pending?.lng]);
+
+  const commit = (point: LatLng, recenter: boolean) => {
     onChange(point);
+    setPending(null);
     if (recenter && mapRef.current) {
       mapRef.current.setView([point.lat, point.lng], Math.max(mapRef.current.getZoom(), 12));
     }
@@ -138,11 +205,14 @@ export default function MapPicker({
   };
 
   const pickResult = (r: NominatimResult) => {
-    const point = { lat: parseFloat(r.lat), lng: parseFloat(r.lon) };
-    setPoint(point, true);
+    // An explicit list pick is a deliberate choice — commit it right away.
+    commit({ lat: parseFloat(r.lat), lng: parseFloat(r.lon) }, true);
     setResults([]);
     setQuery(r.display_name.split(",")[0]);
   };
+
+  const drifted =
+    initialValue != null && value != null && !samePoint(initialValue, value);
 
   return (
     <div className="flex flex-col gap-2">
@@ -197,21 +267,67 @@ export default function MapPicker({
         style={{ height }}
       />
 
-      <div className="flex items-center justify-between text-xs text-muted">
+      {/* Confirm bar for a proposed (click/drag) position. */}
+      {pending && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+          <span className="text-foreground/80">
+            Move the pin to{" "}
+            <span className="font-medium tabular-nums">
+              {pending.lat.toFixed(5)}, {pending.lng.toFixed(5)}
+            </span>
+            ?
+          </span>
+          <span className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => commit(pending, false)}
+              className="rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white transition hover:bg-amber-700"
+            >
+              Move pin
+            </button>
+            <button
+              type="button"
+              onClick={() => setPending(null)}
+              className="rounded-md border border-foreground/15 px-2.5 py-1 transition hover:bg-foreground/5"
+            >
+              Keep current
+            </button>
+          </span>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
         <span>
           {value
             ? `${value.lat.toFixed(5)}, ${value.lng.toFixed(5)}`
             : "Click the map or search to drop a pin."}
         </span>
-        {value && (
-          <button
-            type="button"
-            onClick={() => onChange(null)}
-            className="text-danger hover:underline"
-          >
-            Clear
-          </button>
-        )}
+        <span className="flex items-center gap-3">
+          {drifted && (
+            <button
+              type="button"
+              onClick={() => {
+                onChange(initialValue);
+                setPending(null);
+              }}
+              className="text-accent hover:underline"
+            >
+              Revert to saved
+            </button>
+          )}
+          {value && (
+            <button
+              type="button"
+              onClick={() => {
+                onChange(null);
+                setPending(null);
+              }}
+              className="text-danger hover:underline"
+            >
+              Clear
+            </button>
+          )}
+        </span>
       </div>
     </div>
   );

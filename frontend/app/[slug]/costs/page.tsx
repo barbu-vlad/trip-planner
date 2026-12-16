@@ -1443,6 +1443,17 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
       lat: point ? String(point.lat) : "",
       lng: point ? String(point.lng) : "",
     }));
+  // The position as saved in the DB when this editor opened — MapPicker keeps
+  // it as a muted "saved" pin and offers one-click revert, so an accidental
+  // map click can never lose the original spot.
+  const initialPicker = (() => {
+    const it = item as Record<string, unknown> | null;
+    const lat = it?.lat;
+    const lng = it?.lng;
+    return lat != null && lng != null && lat !== "" && lng !== ""
+      ? { lat: Number(lat), lng: Number(lng) }
+      : null;
+  })();
 
   /** Form field. When `suffix` is given (e.g. a currency code) the input
    *  renders as a HeroUI InputGroup with the suffix inside the field edge. */
@@ -1877,6 +1888,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                               key={`acc-${item?.id ?? "new"}`}
                               value={pickerValue}
                               onChange={setPicker}
+                              initialValue={initialPicker}
                               label="Location — click the map or search"
                             />
                           </div>
@@ -1905,6 +1917,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                               key={`tr-${item?.id ?? "new"}`}
                               value={pickerValue}
                               onChange={setPicker}
+                              initialValue={initialPicker}
                               label="Pickup point — click the map or search"
                             />
                           </div>
@@ -1941,6 +1954,7 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                               key={`act-${item?.id ?? "new"}`}
                               value={pickerValue}
                               onChange={setPicker}
+                              initialValue={initialPicker}
                               label="Location — click the map or search"
                             />
                           </div>
