@@ -19,7 +19,7 @@ const chipBase =
   "inline-flex w-fit shrink-0 items-center whitespace-nowrap rounded-full py-1 pl-2.5 pr-5 text-[10px] font-semibold uppercase leading-none tracking-wide outline-none focus-visible:ring-2 focus-visible:ring-accent/50";
 
 const tone = (v: PlanStatus) =>
-  v === "draft" ? "bg-amber-500/15 text-amber-600" : "bg-emerald-500/15 text-emerald-600";
+  v === "draft" ? "bg-foreground/10 text-muted" : "bg-emerald-500/15 text-emerald-600";
 
 export function StatusSelect({
   status,

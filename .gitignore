@@ -41,6 +41,9 @@ yarn-error.log*
 .env*.local
 .env
 
+# local-only compose overrides (machine-specific port tweaks)
+/docker-compose.override.yml
+
 # vercel
 .vercel
 

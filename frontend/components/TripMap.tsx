@@ -15,6 +15,7 @@ import { useAuth } from "../lib/auth";
 import { seedAssistant } from "../lib/assistantBus";
 import Reveal from "./Reveal";
 import { Icon, faSvg, type IconName } from "./Icon";
+import { bulletMeta } from "./TimelineBullet";
 
 import { AIRPORT } from "@/lib/useRouteLegs";
 
@@ -83,6 +84,76 @@ const navLinks = (leg: LegInfo) => {
   ];
 };
 
+/* ---------- Nearby points of interest (map click → top 5 within 2 km) ---------- */
+
+interface NearbyPoi {
+  name: string;
+  type: string;
+  lat: number;
+  lng: number;
+  distKm: number;
+}
+
+/** Map an OSM tag set to a friendly POI label, or null to ignore the node. */
+function poiLabel(tags: Record<string, string | undefined>): string | null {
+  if (tags.tourism && tags.tourism !== "yes") {
+    const t = tags.tourism.replaceAll("_", " ");
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  if (tags.historic && tags.historic !== "yes") {
+    const t = tags.historic.replaceAll("_", " ");
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  if (tags.leisure === "park") return "Park";
+  if (tags.natural === "peak") return "Peak";
+  if (tags.natural === "beach") return "Beach";
+  if (tags.amenity === "theatre") return "Theatre";
+  if (tags.amenity === "cinema") return "Cinema";
+  return null;
+}
+
+/**
+ * Query the Overpass API for notable OSM points of interest within `radius`
+ * metres of (lat, lng), dedupe by name, sort by distance and return the top
+ * five. Returns [] on any failure — the popup simply says "nothing found".
+ */
+async function fetchNearbyPois(lat: number, lng: number, radius = 2000): Promise<NearbyPoi[]> {
+  const around = `around:${radius},${lat},${lng}`;
+  const query =
+    `[out:json][timeout:15];(` +
+    `node["tourism"~"^(attraction|museum|viewpoint|artwork|gallery|zoo|theme_park|aquarium)$"](${around});` +
+    `node["historic"~"^(monument|castle|fort|ruins|memorial|archaeological_site|city_gate|historic_buildings)$"](${around});` +
+    `node["leisure"="park"](${around});` +
+    `node["natural"~"^(peak|beach)$"](${around});` +
+    `node["amenity"~"^(theatre|cinema)$"](${around});` +
+    `);out 100;`;
+  const res = await fetch(
+    `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`
+  );
+  if (!res.ok) throw new Error(`overpass ${res.status}`);
+  const json = (await res.json()) as {
+    elements?: {
+      type: string;
+      lat?: number;
+      lon?: number;
+      tags?: Record<string, string>;
+    }[];
+  };
+  const seen = new Set<string>();
+  const pois: NearbyPoi[] = [];
+  for (const el of json.elements ?? []) {
+    if (el.type !== "node" || el.lat == null || el.lon == null || !el.tags) continue;
+    const name = el.tags.name || el.tags["name:en"];
+    const type = poiLabel(el.tags);
+    if (!name || !type) continue; // unnamed or uninteresting node
+    const key = `${name.toLowerCase()}@${type}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pois.push({ name, type, lat: el.lat, lng: el.lon, distKm: haversineKm([lat, lng], [el.lat, el.lon]) });
+  }
+  return pois.sort((a, b) => a.distKm - b.distKm).slice(0, 5);
+}
+
 export default function TripMap() {
   const { accommodations, transports, activities, loading, refresh } = useTripData();
   const { trip, slug } = useTrip();
@@ -135,6 +206,8 @@ export default function TripMap() {
   /** Temporary marker + popup for search results / clicked map points. */
   const tempMarkerRef = useRef<L.Marker | null>(null);
   const tempPopupRef = useRef<L.Popup | null>(null);
+  /** Guards against out-of-order Overpass responses (rapid clicks). */
+  const nearbySeqRef = useRef(0);
 
   /** Drop the temporary "add here" marker/popup (new search, new click…). */
   const clearTempPin = useCallback(() => {
@@ -171,6 +244,9 @@ export default function TripMap() {
         .setContent(`
           <strong>${escapeHtml(label)}</strong>
           ${name ? "" : `<br>${lat.toFixed(5)}, ${lng.toFixed(5)}`}
+          <div data-nearby style="margin-top:6px;font-size:11px;opacity:.65">
+            Looking for places within 2 km…
+          </div>
           ${
             editable
               ? `<div style="margin-top:8px"><button type="button" data-add-activity style="background:#B06000;color:#fff;border:none;border-radius:9999px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer">➕ Add activity here</button></div>`
@@ -179,14 +255,57 @@ export default function TripMap() {
         `)
         .addTo(map);
       tempPopupRef.current = popup;
-      popup.getElement()?.querySelector("[data-add-activity]")?.addEventListener("click", () => {
+      const seed = (title: string, la: number, ln: number) => {
         seedAssistant(
-          `Add an activity at "${label}" (lat ${lat}, lng ${lng}). ` +
+          `Add an activity at "${title}" (lat ${la}, lng ${ln}). ` +
             "I can attach photos and add details right here — ask me for anything missing " +
             "(title, date, category, cost) before proposing it."
         );
         clearTempPin();
+      };
+      popup.getElement()?.querySelector("[data-add-activity]")?.addEventListener("click", () => {
+        seed(label, lat, lng);
       });
+
+      /* Nearby POIs: top 5 notable OSM points within 2 km, closest first.
+         Fills the [data-nearby] slot once Overpass answers; a newer click
+         (bumped seq) makes this response stale so it's dropped. */
+      const seq = ++nearbySeqRef.current;
+      fetchNearbyPois(lat, lng)
+        .then((pois) => {
+          if (seq !== nearbySeqRef.current) return;
+          const slot = popup.getElement()?.querySelector<HTMLElement>("[data-nearby]");
+          if (!slot) return;
+          if (pois.length === 0) {
+            slot.innerHTML = `<span style="font-size:11px;opacity:.65">No notable places within 2 km.</span>`;
+            return;
+          }
+          slot.style.opacity = "1";
+          slot.innerHTML =
+            `<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.6">Nearby · 2 km</div>` +
+            pois
+              .map(
+                (p, i) =>
+                  `<button type="button" data-poi="${i}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:4px;padding:5px 8px;border:1px solid rgba(0,0,0,.12);border-radius:10px;background:rgba(0,0,0,.03);cursor:pointer;text-align:left;font-size:12px">
+                     <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.name)} <span style="opacity:.6">· ${escapeHtml(p.type)}</span></span>
+                     <span style="flex-shrink:0;opacity:.65;font-variant-numeric:tabular-nums">${
+                       p.distKm < 1 ? `${Math.round(p.distKm * 1000)} m` : `${p.distKm.toFixed(1)} km`
+                     }</span>
+                   </button>`
+              )
+              .join("");
+          slot.querySelectorAll<HTMLButtonElement>("[data-poi]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const p = pois[Number(btn.dataset.poi)];
+              if (p) seed(p.name, p.lat, p.lng);
+            });
+          });
+        })
+        .catch(() => {
+          if (seq !== nearbySeqRef.current) return;
+          const slot = popup.getElement()?.querySelector("[data-nearby]");
+          if (slot) slot.innerHTML = `<span style="font-size:11px;opacity:.65">Nearby search unavailable.</span>`;
+        });
     },
     [clearTempPin, editable]
   );
@@ -223,7 +342,7 @@ export default function TripMap() {
           const prev = entry?.status ?? "confirmed";
           if (next === prev) return;
           const paint = (v: string) => {
-            sel.style.color = v === "draft" ? "#b45309" : "#047857";
+            sel.style.color = v === "draft" ? "#475569" : "#047857";
             marker
               .getElement()
               ?.querySelector(".trip-marker")
@@ -395,11 +514,14 @@ export default function TripMap() {
 
     const bounds = L.latLngBounds([]);
 
+    // Airport pin reuses the itinerary's flight bullet (violet plane).
+    const flightMeta = bulletMeta("flight");
     const airportIcon = L.divIcon({
       className: "",
-      html: `<div class="trip-marker" style="background:#111827">${faSvg("plane", {
-        size: 14,
-      })}</div>`,
+      html: `<div class="trip-marker" style="background:${flightMeta.color}">${faSvg(
+        flightMeta.icon,
+        { size: 14 }
+      )}</div>`,
       iconSize: [30, 30],
       iconAnchor: [15, 15],
     });
@@ -441,7 +563,7 @@ export default function TripMap() {
       const groupStatus = stays[g.indices[0]].plan_status;
       const icon = L.divIcon({
         className: "",
-        html: `<div class="${markerClass(groupStatus)}" style="background:#0B57D0;width:${width}px${
+        html: `<div class="${markerClass(groupStatus)}" style="background:#2563EB;width:${width}px${
           multi ? ";font-size:12px" : ""
         }">${numbers.join("·")}</div>`,
         iconSize: [width, 30],
@@ -502,11 +624,15 @@ export default function TripMap() {
 
     for (const act of activities) {
       if (act.lat == null || act.lng == null) continue;
+      // Same bullet icon + tint as the itinerary rail: nature → green
+      // mountain, sight → fuchsia compass, transport → cyan car, else orange pin.
+      const meta = bulletMeta("activity", act.category);
       const icon = L.divIcon({
         className: "",
-        html: `<div class="${markerClass(act.plan_status)}" style="background:#b45309">${faSvg("star", {
-          size: 12,
-        })}</div>`,
+        html: `<div class="${markerClass(act.plan_status)}" style="background:${meta.color}">${faSvg(
+          meta.icon,
+          { size: 12 }
+        )}</div>`,
         iconSize: [30, 30],
         iconAnchor: [15, 15],
       });
@@ -533,11 +659,15 @@ export default function TripMap() {
 
     for (const t of transports) {
       if (t.lat == null || t.lng == null) continue;
+      // Same bullet icon + tint as the itinerary rail: taxi/ferry/train/bus
+      // each get their own glyph and colour, cars stay cyan.
+      const meta = bulletMeta("transport", t.category);
       const icon = L.divIcon({
         className: "",
-        html: `<div class="${markerClass(t.plan_status)}" style="background:#0e7490">${faSvg("car", {
-          size: 12,
-        })}</div>`,
+        html: `<div class="${markerClass(t.plan_status)}" style="background:${meta.color}">${faSvg(
+          meta.icon,
+          { size: 12 }
+        )}</div>`,
         iconSize: [30, 30],
         iconAnchor: [15, 15],
       });
@@ -1007,7 +1137,7 @@ export default function TripMap() {
             between them (OSRM). Pick a day, then tap a segment or a row to
             highlight it on the map.
             {editable &&
-              " Search a place or click any point to add an activity there via the assistant."}
+              " Search a place or click any point — the popup lists the top 5 nearby places (within 2 km), and any of them can become an activity via the assistant."}
           </p>
         </div>
       </Reveal>
@@ -1127,8 +1257,9 @@ export default function TripMap() {
       </Reveal>
       {editable && (
         <p className="text-xs text-muted">
-          Tip: click any point on the map — or search a place — to add an
-          activity there with the assistant (photos and details go in the chat).
+          Tip: click any point on the map — or search a place — to see the top
+          5 nearby spots (within 2 km) and add one as an activity with the
+          assistant (photos and details go in the chat).
         </p>
       )}
 
@@ -1161,8 +1292,6 @@ export default function TripMap() {
           ).map((s, i) => (
             <Reveal key={s.label} delay={i * 70}>
               <div className="stat-card group flex items-center gap-3 rounded-3xl p-4 sm:gap-3.5 sm:p-5">
-                {/* Blurred accent orb in the corner, brightens on hover */}
-                <span aria-hidden className="stat-orb" />
                 <span className="relative flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent/12 text-lg ring-1 ring-inset ring-accent/15 transition-transform duration-300 group-hover:-rotate-3 group-hover:scale-110 sm:size-12 sm:text-xl">
                   <Icon name={s.icon} />
                 </span>
@@ -1356,7 +1485,7 @@ export default function TripMap() {
   );
 }
 
-/** Draft items get an amber ring so the status is visible at a glance. */
+/** Draft items get a gray ring so the status is visible at a glance. */
 const markerClass = (status?: string | null) =>
   `trip-marker${status === "draft" ? " trip-marker-draft" : ""}`;
 
@@ -1369,7 +1498,7 @@ const statusSelectHtml = (
 ) =>
   editable
     ? `<div style="margin-top:6px"><select data-plan-status="${entity}:${id}" aria-label="Item status" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;border-radius:9999px;padding:2px 18px 2px 8px;border:1px solid rgba(0,0,0,.18);cursor:pointer;background:#fff;color:${
-        status === "draft" ? "#b45309" : "#047857"
+        status === "draft" ? "#475569" : "#047857"
       }">
         <option value="draft"${status === "draft" ? " selected" : ""}>Draft</option>
         <option value="confirmed"${status !== "draft" ? " selected" : ""}>Confirmed</option>

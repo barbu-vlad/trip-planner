@@ -709,7 +709,7 @@ function TripsSection({ trips, onCreated }: { trips: Trip[]; onCreated: () => vo
                 className="mt-1 self-start text-sm text-accent underline-offset-2 hover:underline"
                 onClick={() => openEdit(t)}
               >
-                <Icon name="pencil" className="mr-1" /> Edit trip
+                <Icon name="edit" className="mr-1" /> Edit trip
               </button>
             </div>
           </Reveal>

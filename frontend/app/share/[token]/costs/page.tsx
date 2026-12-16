@@ -5,6 +5,7 @@ import { useShare, type ShareItem } from "@/lib/shareContext";
 import { fmtDate, money } from "@/lib/types";
 import { StatusSelect } from "@/components/StatusSelect";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
+import { TIMELINE_STYLE } from "@/components/TimelineBullet";
 import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import { Icon, type IconName } from "@/components/Icon";
 
@@ -22,12 +23,15 @@ const sum = (list: ShareItem[]) => list.reduce((s, x) => s + num(x.cost_ron), 0)
 function Section({
   title,
   icon,
+  color,
   items,
   cur,
   hideSensitive,
 }: {
   title: string;
   icon: IconName;
+  /** Feature tint (same palette as the timeline bullets) for the header. */
+  color?: string;
   items: ShareItem[];
   cur: string;
   hideSensitive: boolean;
@@ -35,7 +39,10 @@ function Section({
   if (!items.length) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-muted">
+      <h2
+        className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-muted"
+        style={color ? { color } : undefined}
+      >
         <Icon name={icon} /> {title} · {money(sum(items), cur)}
       </h2>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -187,10 +194,10 @@ export default function ShareCostsPage() {
         )}
       </div>
 
-      <Section title="Accommodations" icon="bed" items={acc} cur={cur} hideSensitive={hide} />
-      <Section title="Flights" icon="plane" items={fl} cur={cur} hideSensitive={hide} />
-      <Section title="Transports" icon="car" items={tr} cur={cur} hideSensitive={hide} />
-      <Section title="Activities & extras" icon="pin" items={act} cur={cur} hideSensitive={hide} />
+      <Section title="Accommodations" icon="bed" color={TIMELINE_STYLE.checkin.color} items={acc} cur={cur} hideSensitive={hide} />
+      <Section title="Flights" icon="plane" color={TIMELINE_STYLE.flight.color} items={fl} cur={cur} hideSensitive={hide} />
+      <Section title="Transports" icon="car" color={TIMELINE_STYLE.transport.color} items={tr} cur={cur} hideSensitive={hide} />
+      <Section title="Activities & extras" icon="pin" color={TIMELINE_STYLE.activity.color} items={act} cur={cur} hideSensitive={hide} />
 
       {/* Settlement — only when the owner allowed sensitive data */}
       {settlement && settlement.length > 0 && (

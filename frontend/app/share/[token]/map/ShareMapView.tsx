@@ -9,10 +9,11 @@ import { useRouteLegs } from "@/lib/useRouteLegs";
 import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { faSvg } from "@/components/Icon";
+import { bulletMeta } from "@/components/TimelineBullet";
 
 /**
  * Read-only shared map: the trip's stays, activities and transports as
- * markers (draft ones get the amber halo), the driving route between them,
+ * markers (draft ones get the gray halo), the driving route between them,
  * and the same global draft/confirmed filter as the app. Nothing interactive
  * beyond panning/zooming — no editing affordances at all.
  */
@@ -135,7 +136,7 @@ export default function ShareMapView() {
       const m = L.marker([s.lat, s.lng], {
         icon: L.divIcon({
           className: "",
-          html: markerHtml(faSvg("bed", { size: 13 }), "#0B57D0", s.plan_status === "draft"),
+          html: markerHtml(faSvg("bed", { size: 13 }), "#2563EB", s.plan_status === "draft"),
           iconSize: [30, 30],
           iconAnchor: [15, 15],
         }),
@@ -146,10 +147,12 @@ export default function ShareMapView() {
     for (const a of acts) {
       if (a.lat == null || a.lng == null) continue;
       const when = a.activity_date ? fmtDate(a.activity_date) : null;
+      // Same bullet icon + tint as the itinerary rail (pin/mountain/compass/car).
+      const actMeta = bulletMeta("activity", a.category);
       const m = L.marker([a.lat, a.lng], {
         icon: L.divIcon({
           className: "",
-          html: markerHtml(faSvg("star", { size: 12 }), "#b45309", a.plan_status === "draft"),
+          html: markerHtml(faSvg(actMeta.icon, { size: 12 }), actMeta.color, a.plan_status === "draft"),
           iconSize: [30, 30],
           iconAnchor: [15, 15],
         }),
@@ -160,10 +163,12 @@ export default function ShareMapView() {
     for (const t of trans) {
       if (t.lat == null || t.lng == null) continue;
       const when = t.transport_date ? fmtDate(t.transport_date) : null;
+      // Same bullet icon + tint as the itinerary rail (taxi/ferry/train/bus/car).
+      const trMeta = bulletMeta("transport", t.category);
       const m = L.marker([t.lat, t.lng], {
         icon: L.divIcon({
           className: "",
-          html: markerHtml(faSvg("car", { size: 12 }), "#0e7490", t.plan_status === "draft"),
+          html: markerHtml(faSvg(trMeta.icon, { size: 12 }), trMeta.color, t.plan_status === "draft"),
           iconSize: [30, 30],
           iconAnchor: [15, 15],
         }),
@@ -173,7 +178,7 @@ export default function ShareMapView() {
     }
     if (line && line.length > 1) {
       layer.addLayer(
-        L.polyline(line, { color: "#0B57D0", weight: 4, opacity: 0.65, dashArray: "1 7" })
+        L.polyline(line, { color: "#2563EB", weight: 4, opacity: 0.65, dashArray: "1 7" })
       );
     }
     if (bounds.isValid()) map.fitBounds(bounds, { padding: [40, 40] });
@@ -184,7 +189,7 @@ export default function ShareMapView() {
       <div className="flex flex-col gap-1">
         <StatusFilterChips />
         <p className="text-xs text-muted">
-          Read-only map — amber halos mark draft items. Map data © OpenStreetMap
+          Read-only map — gray halos mark draft items. Map data © OpenStreetMap
           contributors · routing by OSRM.
         </p>
       </div>

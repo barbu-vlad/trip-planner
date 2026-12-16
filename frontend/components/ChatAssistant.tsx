@@ -43,7 +43,7 @@ const ENTITY_META: Record<
   Proposal["entity"],
   { label: string; icon: IconName; tint: string }
 > = {
-  accommodations: { label: "Stay", icon: "bed", tint: "#0B57D0" },
+  accommodations: { label: "Stay", icon: "bed", tint: "#2563EB" },
   flights: { label: "Flight", icon: "plane", tint: "#6750A4" },
   activities: { label: "Activity", icon: "pin", tint: "#B06000" },
   transports: { label: "Transport", icon: "car", tint: "#146C2E" },
@@ -385,7 +385,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
           height: 60,
           background: open
             ? "color-mix(in srgb, var(--color-foreground) 85%, transparent)"
-            : "linear-gradient(135deg, #6750A4, #0B57D0)",
+            : "linear-gradient(135deg, #134E4A, #0F766E)",
           color: open ? "var(--color-background)" : "#fff",
         }}
       >
@@ -411,7 +411,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
           >
             <span
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white"
-              style={{ background: "linear-gradient(135deg, #6750A4, #0B57D0)" }}
+              style={{ background: "linear-gradient(135deg, #134E4A, #0F766E)" }}
             >
               <SparkleIcon className="h-5 w-5" />
             </span>
@@ -486,7 +486,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                     <div className="flex items-start gap-2.5">
                       <span
                         className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
-                        style={{ background: "linear-gradient(135deg, #6750A4, #0B57D0)" }}
+                        style={{ background: "linear-gradient(135deg, #134E4A, #0F766E)" }}
                       >
                         <SparkleIcon className="h-3.5 w-3.5" />
                       </span>
@@ -502,7 +502,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                           type="button"
                           onClick={() => addAll(mi)}
                           className="rounded-full px-4 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
-                          style={{ background: "linear-gradient(135deg, #6750A4, #0B57D0)" }}
+                          style={{ background: "linear-gradient(135deg, #134E4A, #0F766E)" }}
                         >
                           Add all {m.proposals.length}
                         </button>
@@ -598,7 +598,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                                 className="rounded-full px-4 py-1.5 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
                                 style={{
                                   background:
-                                    p.action === "delete" ? "#B3261E" : "linear-gradient(135deg, #6750A4, #0B57D0)",
+                                    p.action === "delete" ? "#B3261E" : "linear-gradient(135deg, #134E4A, #0F766E)",
                                 }}
                               >
                                 {state === "busy"
@@ -735,7 +735,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
               disabled={busy || (!input.trim() && !images.length && !pdfs.length)}
               aria-label="Send"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition disabled:opacity-40"
-              style={{ background: "linear-gradient(135deg, #6750A4, #0B57D0)" }}
+              style={{ background: "linear-gradient(135deg, #134E4A, #0F766E)" }}
             >
               ↑
             </button>

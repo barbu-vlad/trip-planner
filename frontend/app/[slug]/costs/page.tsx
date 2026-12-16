@@ -21,6 +21,7 @@ import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
+import { TIMELINE_STYLE } from "@/components/TimelineBullet";
 import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
 import dynamic from "next/dynamic";
 
@@ -304,7 +305,12 @@ export default function CostsPage() {
           </span>
         ) : (
           <span className="flex items-center gap-2">
+            {/* Desktop: no swipe gestures with a mouse — only the click hint.
+                Touch devices get the full tap/swipe legend. */}
             <span className="glass hidden rounded-full px-3 py-1 text-xs text-muted sm:inline">
+              Click a card to edit
+            </span>
+            <span className="glass rounded-full px-3 py-1 text-xs text-muted sm:hidden">
               Tap a card to edit · swipe → edit · swipe ← delete
             </span>
             {slug && <ShareModal slug={slug} />}
@@ -445,6 +451,7 @@ export default function CostsPage() {
       <Section
         canEdit={editable}
         title="Accommodations"
+        color={TIMELINE_STYLE.checkin.color}
         icon={<Icon name="bed" />}
         count={visAccommodations.length}
         total={fmt(totals.acc)}
@@ -477,6 +484,7 @@ export default function CostsPage() {
       <Section
         canEdit={editable}
         title="Flights"
+        color={TIMELINE_STYLE.flight.color}
         icon={<Icon name="plane" />}
         count={visFlights.length}
         total={fmt(totals.fl)}
@@ -509,6 +517,7 @@ export default function CostsPage() {
       <Section
         canEdit={editable}
         title="Transports"
+        color={TIMELINE_STYLE.transport.color}
         icon={<Icon name="car" />}
         count={visTransports.length}
         total={fmt(totals.tr)}
@@ -541,6 +550,7 @@ export default function CostsPage() {
       <Section
         canEdit={editable}
         title="Activities & extras"
+        color={TIMELINE_STYLE.activity.color}
         icon={<Icon name="pin" />}
         count={visActivities.length}
         total={fmt(totals.act)}
@@ -648,11 +658,13 @@ function SummaryCard({ icon, label, value, highlight, hint, perPerson }: {
  * total; expanding reveals the cards in a masonry layout (CSS columns, so
  * cards keep their natural, varied heights).
  */
-function Section({ title, icon, count, total, onAdd, canEdit, children }: {
+function Section({ title, icon, count, total, color, onAdd, canEdit, children }: {
   title: string;
   icon: ReactNode;
   count: number;
   total: string;
+  /** Feature tint (same palette as the timeline bullets) for the header. */
+  color?: string;
   onAdd: () => void;
   canEdit?: boolean;
   children: React.ReactNode;
@@ -679,7 +691,10 @@ function Section({ title, icon, count, total, onAdd, canEdit, children }: {
               moves to a row underneath. Desktop (sm+): one compact row. */}
           <span className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2.5">
             <span className="flex min-w-0 items-center gap-2 sm:flex-1">
-              <span className="truncate font-display text-lg font-semibold">
+              <span
+                className="truncate font-display text-lg font-semibold"
+                style={color ? { color } : undefined}
+              >
                 {icon} {title}
               </span>
               <span className="shrink-0 rounded-full bg-foreground/8 px-2 py-0.5 text-xs text-muted">
@@ -855,7 +870,7 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
           className="absolute inset-0 flex items-center gap-2 overflow-hidden rounded-2xl bg-accent-soft px-5 text-sm font-semibold text-accent"
           style={{ opacity: editP }}
         >
-          <Icon name="pencil" /> Edit
+          <Icon name="edit" /> Edit
         </div>
       )}
       {onSwipeLeft && (

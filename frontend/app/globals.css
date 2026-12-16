@@ -8,8 +8,9 @@
 :root {
   color-scheme: light;
 
-  /* M3 primary — Google Blue (#0B57D0) */
-  --accent: oklch(0.49 0.237 262.4);
+  /* Primary — ocean teal (#0F766E): travel/water identity, fresher and less
+     corporate than the old Google Blue, still AA with white foreground. */
+  --accent: oklch(0.511 0.101 185.4);
   --accent-foreground: oklch(1 0 0); /* on-primary */
 
   /* M3 surface roles — Google apps: #F8F9FA canvas, white containers */
@@ -45,17 +46,17 @@
     0 2px 6px 2px rgba(0, 0, 0, 0.12),
     0 1px 2px 0 rgba(0, 0, 0, 0.24); /* elevation 3-ish */
 
-  /* Legacy brand hues, retuned to M3 secondary/tertiary blues + Google amber */
-  --heather: oklch(0.44 0.16 262.4); /* deep Google blue ~#174EA6 */
-  --dawn: oklch(0.8 0.16 84); /* Google amber ~#F9AB00 */
+  /* Legacy brand hues, retuned to the teal identity + warm amber */
+  --heather: oklch(0.42 0.06 185.4); /* deep teal ~#134E4A */
+  --dawn: oklch(0.8 0.16 84); /* warm amber ~#F9AB00 */
 }
 
 .dark {
   color-scheme: dark;
 
-  /* M3 dark primary — ~#A8C7FA */
-  --accent: oklch(0.82 0.055 250);
-  --accent-foreground: oklch(0.32 0.11 258); /* on-primary ~#062E6F */
+  /* Dark primary — bright teal (~#5EEAD4) for contrast on dark surfaces */
+  --accent: oklch(0.87 0.09 181.5);
+  --accent-foreground: oklch(0.3 0.05 187); /* on-primary ~#134E4A */
 
   /* Google dark apps: ~#202124 canvas, ~#2D2E30 containers */
   --background: oklch(0.246 0.004 265);
@@ -78,7 +79,7 @@
     0 2px 6px 2px rgba(0, 0, 0, 0.45),
     0 1px 2px 0 rgba(0, 0, 0, 0.6);
 
-  --heather: oklch(0.75 0.09 255);
+  --heather: oklch(0.72 0.08 185);
   --dawn: oklch(0.85 0.14 84);
 }
 
@@ -329,91 +330,38 @@ body {
   opacity: 1;
 }
 
-/* Larger hero stat card: M3 tonal ("filled") card — primary-tinted
-   surface-container with a soft corner tint instead of a glow orb. */
+/* Larger hero stat card: flat tonal surface (no gradient wash) — the card's
+   tint (--orb) lives in the hairline border and the layered drop shadow, so
+   the colour reads as an accent around/under the card instead of staining
+   its background. Pages set `--orb` per card; the itinerary uses the
+   timeline bullet palette so stat cards and their nodes share one colour
+   story. */
 .stat-card {
   position: relative;
   overflow: hidden;
   background: var(--surface-secondary);
-  box-shadow: var(--surface-shadow);
+  border: 1px solid color-mix(in oklab, var(--orb, var(--accent)) 26%, transparent);
+  box-shadow:
+    inset 0 1px 0 oklch(from var(--foreground) l c h / 0.06),
+    0 1px 2px oklch(from var(--foreground) l c h / 0.07),
+    0 14px 32px -18px color-mix(in oklab, var(--orb, var(--accent)) 65%, transparent);
   transition:
-    transform 0.2s cubic-bezier(0.2, 0, 0, 1),
-    box-shadow 0.2s cubic-bezier(0.2, 0, 0, 1);
+    transform 0.25s cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 0.25s cubic-bezier(0.2, 0, 0, 1),
+    border-color 0.25s ease;
 }
 .stat-card:hover {
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+  border-color: color-mix(in oklab, var(--orb, var(--accent)) 38%, transparent);
   box-shadow:
-    0 1px 2px 0 rgba(0, 0, 0, 0.2),
-    0 2px 6px 2px rgba(0, 0, 0, 0.12),
-    0 1px 2px 0 rgba(0, 0, 0, 0.24);
+    inset 0 1px 0 oklch(from var(--foreground) l c h / 0.08),
+    0 2px 4px oklch(from var(--foreground) l c h / 0.09),
+    0 22px 48px -20px color-mix(in oklab, var(--orb, var(--accent)) 78%, transparent);
 }
-/* Soft tint anchored on the card's icon tile — the wash radiates outward
-   from the icon toward a per-category direction, instead of hanging in a
-   card corner. Position = icon center + (--ox, --oy) offset; the gradient
-   center sits opposite the offset so it always fades away from the icon. */
-.stat-card .stat-orb {
-  position: absolute;
-  /* Icon tile center: card padding (1rem, 1.25rem sm+) + half the tile.
-     The card is a fixed flex row, so centering on ~2.6rem left / 50% top
-     lands on the icon at both breakpoints. */
-  left: 2.6rem;
-  top: 50%;
-  width: 18rem;
-  height: 18rem;
-  border-radius: 9999px;
-  pointer-events: none;
-  transform: translate(calc(-50% + var(--ox, 2.25rem)), calc(-50% + var(--oy, -1.75rem)));
-  /* Tint is per-card: pages set `--orb` on the card to vary the shade. */
-  background: radial-gradient(
-    circle at var(--gx, 30%) var(--gy, 70%),
-    color-mix(in oklab, var(--orb, var(--accent)) 22%, transparent),
-    transparent 72%
-  );
-  opacity: 0.8;
-  transition: opacity 0.2s ease;
-}
-.stat-card:hover .stat-orb {
-  opacity: 1;
-}
-/* Direction variants — pages pick one per stat card so the wash blooms from
-   the icon toward a different corner on each one. */
-.stat-card .stat-orb.orb-tl {
-  --ox: -2.25rem;
-  --oy: -1.75rem;
-  --gx: 70%;
-  --gy: 70%;
-}
-.stat-card .stat-orb.orb-bl {
-  --ox: -2.25rem;
-  --oy: 1.75rem;
-  --gx: 70%;
-  --gy: 30%;
-}
-.stat-card .stat-orb.orb-br {
-  --ox: 2.75rem;
-  --oy: 1.75rem;
-  --gx: 30%;
-  --gy: 30%;
-}
-.stat-card .stat-orb.orb-bc {
-  --ox: 1rem;
-  --oy: 2.5rem;
-  --gx: 50%;
-  --gy: 15%;
-}
-/* Default (no modifier, e.g. calendar): blooms up-right from the icon. */
 
-/* ---------- Timeline rail + nodes ---------- */
-
-/* Event node: flat M3 primary dot with a background-colored gap ring. */
-.tl-dot {
-  position: absolute;
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: 9999px;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--background);
-}
+/* ---------- Timeline rail ----------
+   Event nodes are the TimelineBullet component (category icon + tint on the
+   rail); the rail itself is the gradient strip below. */
 
 /* Touch devices: :hover sticks after a tap, which would leave cards stuck
    lifted. Keep the resting surface where hover doesn't exist. */
@@ -492,12 +440,13 @@ body {
   font-weight: 700;
 }
 
-/* Draft items on the map: amber halo so draft/confirmed is visible at a
-   glance (the popup also carries a status select for editors). */
+/* Draft items on the map: neutral gray halo so draft/confirmed is visible at
+   a glance (the popup also carries a status select for editors). Confirmed
+   markers keep their vivid category colour with no halo. */
 .trip-marker-draft {
-  border-color: #fbbf24;
+  border-color: #cbd5e1;
   box-shadow:
-    0 0 0 3px color-mix(in srgb, #f59e0b 55%, transparent),
+    0 0 0 3px color-mix(in srgb, #64748b 55%, transparent),
     0 2px 6px rgba(0, 0, 0, 0.4);
 }
 

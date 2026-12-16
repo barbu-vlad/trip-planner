@@ -5,10 +5,11 @@ import { Chip } from "@heroui/react";
 import { useShare, type ShareItem } from "@/lib/shareContext";
 import { fmtDate, money } from "@/lib/types";
 import { TimelineAccordion } from "@/components/TimelineAccordion";
+import { TimelineBullet, bulletMeta } from "@/components/TimelineBullet";
 import { StatusSelect } from "@/components/StatusSelect";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
-import { Icon, type IconName } from "@/components/Icon";
+import { Icon } from "@/components/Icon";
 
 /**
  * Read-only itinerary of a shared trip: the same day-grouped timeline as the
@@ -18,9 +19,15 @@ import { Icon, type IconName } from "@/components/Icon";
 
 const num = (v: unknown) => Number(v || 0);
 
+type EventKind = "flight" | "checkout" | "checkin" | "activity" | "transport";
+
 interface Event {
   date: string | null;
   order: number;
+  kind: EventKind;
+  status?: string | null;
+  /** Sub-category (activity/transport) — bullet icon + card border tint. */
+  category?: string | null;
   node: ReactNode;
 }
 
@@ -64,9 +71,12 @@ export default function ShareItineraryPage() {
       evs.push({
         date: fl.flight_date ?? null,
         order: 0,
+        kind: "flight",
+        status: fl.plan_status,
         node: (
           <TimelineAccordion
-            category={{ icon: "plane", label: "flight" }}
+            accent={bulletMeta("flight").color}
+            category={{ label: "flight" }}
             title={[fl.airline, fl.code].filter(Boolean).join(" ") || "Flight"}
             chips={
               <>
@@ -91,9 +101,12 @@ export default function ShareItineraryPage() {
         evs.push({
           date: a.check_out ?? null,
           order: 1,
+          kind: "checkout",
+          status: a.plan_status,
           node: (
             <TimelineAccordion
-              category={{ icon: "suitcase", label: "check out" }}
+              accent={bulletMeta("checkout").color}
+              category={{ label: "check out" }}
               title={a.name || "Check out"}
               chips={
                 <>
@@ -118,9 +131,12 @@ export default function ShareItineraryPage() {
         evs.push({
           date: a.check_in ?? null,
           order: 3,
+          kind: "checkin",
+          status: a.plan_status,
           node: (
             <TimelineAccordion
-              category={{ icon: "bed", label: "check in" }}
+              accent={bulletMeta("checkin").color}
+              category={{ label: "check in" }}
               title={a.name || "Check in"}
               chips={
                 <>
@@ -146,14 +162,16 @@ export default function ShareItineraryPage() {
     }
 
     for (const act of activities) {
-      const icon: IconName =
-        act.category === "transport" ? "car" : act.category === "nature" ? "mountain" : "pin";
       evs.push({
         date: act.activity_date ?? null,
         order: 2,
+        kind: "activity",
+        status: act.plan_status,
+        category: act.category,
         node: (
           <TimelineAccordion
-            category={{ icon, label: act.category || "activity" }}
+            accent={bulletMeta("activity", act.category).color}
+            category={{ label: act.category || "activity" }}
             title={act.title || "Activity"}
             chips={
               <>
@@ -182,14 +200,16 @@ export default function ShareItineraryPage() {
     }
 
     for (const t of transports) {
-      const icon: IconName =
-        t.category === "taxi" ? "taxi" : t.category === "ferry" ? "ship" : t.category === "train" ? "train" : t.category === "bus" ? "bus" : "car";
       evs.push({
         date: t.transport_date ?? null,
         order: 2,
+        kind: "transport",
+        status: t.plan_status,
+        category: t.category,
         node: (
           <TimelineAccordion
-            category={{ icon, label: t.category || "transport" }}
+            accent={bulletMeta("transport", t.category).color}
+            category={{ label: t.category || "transport" }}
             title={t.title || "Transport"}
             chips={
               <>
@@ -285,20 +305,36 @@ export default function ShareItineraryPage() {
           Nothing to show for this filter yet.
         </p>
       ) : (
-        days.map(([day, evs]) => (
-          <section key={day} className="flex flex-col gap-2">
-            <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-muted">
-              <Icon name="calendar" />
-              {day === "__undated" ? "No date" : dayLabel(day)}
-            </h2>
-            <div className="flex flex-col gap-2">
-              {/* TimelineAccordion is itself a card — no extra wrapper. */}
-              {evs.map((ev, i) => (
-                <div key={`${day}-${i}`}>{ev.node}</div>
-              ))}
-            </div>
-          </section>
-        ))
+        <div className="relative ml-1 flex flex-col border-l-2 border-foreground/10">
+          <span
+            aria-hidden
+            className="timeline-rail absolute -left-[2px] top-0 bottom-0 w-[2px]"
+          />
+          {days.map(([day, evs]) => (
+            <section key={day} className="relative flex flex-col gap-2">
+              <TimelineBullet kind="day" className="top-[26px]" />
+              <h2 className="ml-6 flex items-center gap-2 pt-6 text-sm font-bold uppercase tracking-wide text-muted">
+                <Icon name="calendar" />
+                {day === "__undated" ? "No date" : dayLabel(day)}
+              </h2>
+              <div className="flex flex-col gap-2">
+                {/* TimelineAccordion is itself a card — the bullet sits on
+                    the rail next to it, icon = entry category. */}
+                {evs.map((ev, i) => (
+                  <div key={`${day}-${i}`} className="relative pl-6">
+                    <TimelineBullet
+                      kind={ev.kind}
+                      category={ev.category}
+                      draft={ev.status === "draft"}
+                      className="top-[18px]"
+                    />
+                    {ev.node}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
       )}
     </div>
   );

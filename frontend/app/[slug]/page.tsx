@@ -7,6 +7,7 @@ import { useTripData } from "@/lib/useTripData";
 import { useTrip } from "@/lib/trip";
 import { useAuth } from "@/lib/auth";
 import { TimelineAccordion } from "@/components/TimelineAccordion";
+import { TimelineBullet, bulletMeta, chipTint, TIMELINE_STYLE } from "@/components/TimelineBullet";
 import EditLink from "@/components/EditLink";
 import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
@@ -35,6 +36,10 @@ type TimelineEvent = {
   node: ReactNode;
   /** Draft/confirmed workflow state of the underlying item. */
   status?: string | null;
+  /** Sub-category (activity/transport) — drives bullet icon + card border. */
+  category?: string | null;
+  /** Timeline bullet tint for this entry (card border uses the same). */
+  accent?: string;
   /** Key of the routed waypoint this event corresponds to (flights have no
    *  coordinates, so they carry none). Used to attach the driving leg that
    *  arrives at this event. */
@@ -44,22 +49,19 @@ type TimelineEvent = {
 const NIGHT_LABEL = (n: number | null) =>
   `${n ?? 0} night${Number(n) === 1 ? "" : "s"}`;
 
-/** Corner-tint shades cycled across the itinerary stat cards — M3-friendly
- *  hues (Google blue, teal, purple, amber, green) so no two neighbours match. */
-const STAT_TINTS = ["#0B57D0", "#00695C", "#6750A4", "#B06000", "#146C2E"];
-
-/** Orb corner per stat category (CSS variants in globals.css). Empty string
- *  = default top-right. Every category gets a distinct corner/edge. */
-const STAT_ORB_POS: Partial<Record<IconName, string>> = {
-  calendar: "", // top-right (default)
-  bed: "orb-tl", // top-left
-  car: "orb-br", // bottom-right
-  pin: "orb-bl", // bottom-left
-  plane: "orb-bc", // bottom-center
+/** Stat-card tints — the timeline bullet palette, so each stat card and the
+ *  nodes it summarises tell one colour story (bed = blue check-in bullet,
+ *  car = teal transport bullet, pin = orange activity bullet, plane = purple
+ *  flight bullet, calendar = neutral day marker). */
+const STAT_TINT: Partial<Record<IconName, string>> = {
+  calendar: TIMELINE_STYLE.day.color,
+  bed: TIMELINE_STYLE.checkin.color,
+  car: TIMELINE_STYLE.transport.color,
+  pin: TIMELINE_STYLE.activity.color,
+  plane: TIMELINE_STYLE.flight.color,
 };
 
-const activityIcon = (category: string | null): IconName =>
-  category === "transport" ? "car" : category === "nature" ? "mountain" : "pin";
+
 
 /** Timeline type filter: one toggle per event category. All active by
  *  default; toggling one off hides that kind of card from the timeline. */
@@ -219,14 +221,17 @@ export default function ItineraryPage() {
   for (const f of flights) {
     const isArrival = accommodations.some((a) => a.check_in === f.flight_date);
     const isDeparture = accommodations.some((a) => a.check_out === f.flight_date);
+    const meta = bulletMeta("flight");
     events.push({
       date: f.flight_date,
       order: isDeparture && !isArrival ? 4 : 0,
       kind: "flight",
       status: f.plan_status,
+      accent: meta.color,
       node: (
         <FlightCard
           flight={f}
+          accent={meta.color}
           editHref={editHref("flights", f.id)}
           onStatusChange={editable ? (st) => changeStatus("flights", f.id, st) : undefined}
         />
@@ -235,35 +240,45 @@ export default function ItineraryPage() {
   }
 
   for (const a of accommodations) {
-    if (a.check_out)
-      events.push({ date: a.check_out, order: 1, kind: "checkout", status: a.plan_status, wpKey: `checkout-${a.id}`, node: (
+    if (a.check_out) {
+      const meta = bulletMeta("checkout");
+      events.push({ date: a.check_out, order: 1, kind: "checkout", status: a.plan_status, accent: meta.color, wpKey: `checkout-${a.id}`, node: (
         <CheckOutCard
           stay={a}
+          accent={meta.color}
           editHref={editHref("accommodations", a.id)}
           onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, st) : undefined}
         />
       ) });
-    if (a.check_in)
-      events.push({ date: a.check_in, order: 3, kind: "checkin", status: a.plan_status, wpKey: `checkin-${a.id}`, node: (
+    }
+    if (a.check_in) {
+      const meta = bulletMeta("checkin");
+      events.push({ date: a.check_in, order: 3, kind: "checkin", status: a.plan_status, accent: meta.color, wpKey: `checkin-${a.id}`, node: (
         <CheckInCard
           stay={a}
+          accent={meta.color}
           editHref={editHref("accommodations", a.id)}
           onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, st) : undefined}
         />
       ) });
+    }
   }
 
   for (const act of activities) {
+    const meta = bulletMeta("activity", act.category);
     events.push({
       date: act.activity_date,
       order: 2,
       kind: "activity",
       status: act.plan_status,
+      category: act.category,
+      accent: meta.color,
       wpKey: `activity-${act.id}`,
       node: (
         <ActivityCard
           activity={act}
           stay={stayOn(act.activity_date)}
+          accent={meta.color}
           editHref={editHref("activities", act.id)}
           onStatusChange={editable ? (st) => changeStatus("activities", act.id, st) : undefined}
         />
@@ -272,15 +287,19 @@ export default function ItineraryPage() {
   }
 
   for (const t of transports) {
+    const meta = bulletMeta("transport", t.category);
     events.push({
       date: t.transport_date,
       order: 2,
       kind: "transport",
       status: t.plan_status,
+      category: t.category,
+      accent: meta.color,
       wpKey: `transport-${t.id}`,
       node: (
         <TransportCard
           transport={t}
+          accent={meta.color}
           editHref={editHref("transports", t.id)}
           onStatusChange={editable ? (st) => changeStatus("transports", t.id, st) : undefined}
         />
@@ -312,7 +331,14 @@ export default function ItineraryPage() {
     key: string;
     date: string | null;
     label: string;
-    events: { id: string; node: ReactNode; leg: TravelLeg | null }[];
+    events: {
+      id: string;
+      node: ReactNode;
+      leg: TravelLeg | null;
+      kind: EventType;
+      status?: string | null;
+      category?: string | null;
+    }[];
   }[] = [];
   visibleEvents.forEach((ev, i) => {
     let day = days[days.length - 1];
@@ -327,7 +353,14 @@ export default function ItineraryPage() {
     }
     const wi = ev.wpKey ? wpIndex.get(ev.wpKey) : undefined;
     const leg = wi !== undefined && wi >= 1 ? legs[wi - 1] ?? null : null;
-    day.events.push({ id: `event-${i}`, node: ev.node, leg });
+    day.events.push({
+      id: `event-${i}`,
+      node: ev.node,
+      leg,
+      kind: ev.kind,
+      status: ev.status,
+      category: ev.category,
+    });
   });
 
   // Days covered by the trip dates (fallback: span of dated events).
@@ -413,19 +446,13 @@ export default function ItineraryPage() {
           so the row looks varied without random hydration flicker). */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
         {stats.map((s, i) => {
-          const tint = STAT_TINTS[i % STAT_TINTS.length];
+          const tint = STAT_TINT[s.icon] ?? TIMELINE_STYLE.day.color;
           return (
             <Reveal key={s.label} delay={i * 70}>
               <div
                 className="stat-card group flex items-center gap-3 rounded-3xl p-4 sm:gap-3.5 sm:p-5"
                 style={{ "--orb": tint } as CSSProperties}
               >
-                {/* Soft orb tinted per card and placed in a category-specific
-                    corner so no two cards share the same spot */}
-                <span
-                  aria-hidden
-                  className={`stat-orb ${STAT_ORB_POS[s.icon] ?? ""}`}
-                />
                 <span
                   className="relative flex size-10 shrink-0 items-center justify-center rounded-2xl text-lg ring-1 ring-inset ring-foreground/10 transition-transform duration-300 group-hover:-rotate-3 group-hover:scale-110 sm:size-12 sm:text-xl"
                   style={{
@@ -501,10 +528,9 @@ export default function ItineraryPage() {
         />
         {days.map((day) => (
           <section key={day.key} className="relative">
-            <span
-              aria-hidden
-              className="absolute -left-[9px] top-[30px] h-4 w-4 animate-pulse-ring rounded-full bg-accent ring-4 ring-background"
-            />
+            {/* Day node on the rail — calendar bullet, like the timeline
+                reference's version markers. */}
+            <TimelineBullet kind="day" className="top-[26px]" />
             <h2 className="glass sticky top-[74px] z-10 ml-6 mt-6 inline-flex w-fit items-center gap-2 rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-foreground/80 shadow-sm">
               {day.label}
               <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-accent">
@@ -516,7 +542,7 @@ export default function ItineraryPage() {
                 {/* Driving connector between the previous stop and this card
                     (road distance + estimated time, same OSRM data as the map) */}
                 {ev.leg && (
-                  <div className="relative ml-6 flex items-center gap-1.5 pl-6 pt-1 text-xs text-muted">
+                  <Reveal className="relative ml-6 flex items-center gap-1.5 pl-6 pt-1 text-xs text-muted">
                     <span
                       aria-hidden
                       className="absolute -left-[5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-foreground/20"
@@ -525,10 +551,17 @@ export default function ItineraryPage() {
                     <span className="tabular-nums">
                       {Math.round(ev.leg.km)} km · ~{fmtDuration(ev.leg.minutes)} drive
                     </span>
-                  </div>
+                  </Reveal>
                 )}
                 <Reveal className="relative py-2 pl-6">
-                  <span className="tl-dot -left-[6px] top-[21px]" />
+                  {/* Category bullet on the rail — icon + tint = entry type;
+                      amber outline when the item is still a draft. */}
+                  <TimelineBullet
+                    kind={ev.kind}
+                    category={ev.category}
+                    draft={ev.status === "draft"}
+                    className="top-[18px]"
+                  />
                   {ev.node}
                 </Reveal>
               </div>
@@ -595,7 +628,7 @@ function FlightStatusChip({ flight: f }: { flight: Flight }) {
   );
 }
 
-function FlightCard({ flight: f, editHref, onStatusChange }: { flight: Flight; editHref?: string; onStatusChange?: (s: PlanStatus) => void }) {
+function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: Flight; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   // Seed data uses "-" as a "time not booked yet" placeholder.
@@ -618,12 +651,25 @@ function FlightCard({ flight: f, editHref, onStatusChange }: { flight: Flight; e
     f.arr_baggage && `Baggage ${f.arr_baggage}`,
   ].filter(Boolean);
   return (
-    <Card className="tl-card group overflow-hidden">
-      {/* Category label — top-left Chip with the category's icon; the title
-          itself no longer carries the ✈️. */}
+    <Card
+      className="tl-card group overflow-hidden"
+      // Hairline border in the timeline bullet's colour.
+      style={
+        accent
+          ? { border: `1px solid color-mix(in srgb, ${accent} 45%, transparent)` }
+          : undefined
+      }
+    >
+      {/* Category label — text-only Chip tinted in the flight colour; the
+          plane icon lives on the timeline bullet (no duplication). */}
       <div className="mb-2">
-        <Chip size="sm" variant="soft">
-          <Icon name="plane" className="mr-1" /> Flight
+        <Chip
+          size="sm"
+          variant="soft"
+          className={accent ? "border" : undefined}
+          style={accent ? chipTint(accent) : undefined}
+        >
+          Flight
         </Chip>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -692,12 +738,13 @@ function FlightCard({ flight: f, editHref, onStatusChange }: { flight: Flight; e
   );
 }
 
-function CheckOutCard({ stay: a, editHref, onStatusChange }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void }) {
+function CheckOutCard({ stay: a, editHref, onStatusChange, accent }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
     <TimelineAccordion
-      category={{ icon: "suitcase", label: "Check out" }}
+      accent={accent}
+      category={{ label: "Check out" }}
       title={a.name}
       subtitle={a.location}
       editHref={editHref}
@@ -720,12 +767,13 @@ function CheckOutCard({ stay: a, editHref, onStatusChange }: { stay: Accommodati
   );
 }
 
-function CheckInCard({ stay: a, editHref, onStatusChange }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void }) {
+function CheckInCard({ stay: a, editHref, onStatusChange, accent }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
     <TimelineAccordion
-      category={{ icon: "bed", label: "Check in" }}
+      accent={accent}
+      category={{ label: "Check in" }}
       title={a.name}
       subtitle={a.location}
       editHref={editHref}
@@ -764,20 +812,20 @@ function ActivityCard({
   stay,
   editHref,
   onStatusChange,
+  accent,
 }: {
   activity: Activity;
   stay: Accommodation | null;
   editHref?: string;
   onStatusChange?: (s: PlanStatus) => void;
+  accent?: string;
 }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
     <TimelineAccordion
-      category={{
-        icon: activityIcon(act.category),
-        label: act.category || "activity",
-      }}
+      accent={accent}
+      category={{ label: act.category || "activity" }}
       title={act.title}
       chips={<StatusSelect status={act.plan_status} onChange={onStatusChange} ariaLabel="Activity status" />}
       editHref={editHref}
@@ -816,15 +864,7 @@ function ActivityCard({
     </TimelineAccordion>
   );
 }
-const TRANSPORT_ICONS: Record<string, IconName> = {
-  car: "car",
-  taxi: "taxi",
-  ferry: "ship",
-  train: "train",
-  bus: "bus",
-};
-
-function TransportCard({ transport: t, editHref, onStatusChange }: { transport: Transport; editHref?: string; onStatusChange?: (s: PlanStatus) => void }) {
+function TransportCard({ transport: t, editHref, onStatusChange, accent }: { transport: Transport; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   const assigned = (t.assignments ?? [])
@@ -832,10 +872,8 @@ function TransportCard({ transport: t, editHref, onStatusChange }: { transport: 
     .join(" · ");
   return (
     <TimelineAccordion
-      category={{
-        icon: TRANSPORT_ICONS[t.category || ""] || "compass",
-        label: t.category || "transport",
-      }}
+      accent={accent}
+      category={{ label: t.category || "transport" }}
       editHref={editHref}
       title={t.title}
       chips={

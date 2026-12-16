@@ -43,7 +43,7 @@ export default function MapPicker({
 
   const pinIcon = L.divIcon({
     className: "",
-    html: `<div class="trip-marker" style="background:#0B57D0">${faSvg("pin", {
+    html: `<div class="trip-marker" style="background:#0F766E">${faSvg("pin", {
       size: 14,
     })}</div>`,
     iconSize: [30, 30],

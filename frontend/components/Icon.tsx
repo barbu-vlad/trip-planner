@@ -19,6 +19,7 @@ import {
   faLocationDot,
   faMountainSun,
   faPencil,
+  faPenToSquare,
   faPlane,
   faRightFromBracket,
   faRoute,
@@ -66,6 +67,7 @@ export const ICONS = {
   signsPost: faSignsPost, // legs
   warning: faTriangleExclamation, // ⚠️ schedule note
   pencil: faPencil, // ✏️ edit
+  edit: faPenToSquare, // ✎ square-pen — the canonical "edit" glyph
   check: faCircleCheck, // ✅ approved
   lock: faLock, // 🔒 private
   userLock: faUserLock, // 🔐 join a trip
