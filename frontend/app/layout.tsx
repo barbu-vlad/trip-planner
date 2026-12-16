@@ -87,7 +87,7 @@ function ServiceWorkerRegistrar() {
             window.addEventListener('load', function () {
               // Versioned URL: bypasses the browser's 24h script cache so
               // deploys replace the old service worker immediately.
-              navigator.serviceWorker.register('/sw.js?v=4').catch(function () {});
+              navigator.serviceWorker.register('/sw.js?v=5').catch(function () {});
             });
           }
         `,

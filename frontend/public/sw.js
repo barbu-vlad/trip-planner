@@ -22,6 +22,12 @@ self.addEventListener("fetch", (event) => {
 
   if (event.request.method !== "GET") return;
 
+  // Let cross-origin requests go straight through: third-party APIs (Overpass,
+  // Nominatim, OSRM) and map tiles must not be re-fetched by the service
+  // worker (which showed up as a duplicate request in devtools) and their
+  // giant query URLs are pointless to cache anyway.
+  if (url.origin !== self.location.origin) return;
+
   // Network-first everywhere: always serve the freshest version when online,
   // fall back to the cache when offline. This keeps deploys from getting
   // stuck behind a stale service-worker cache.

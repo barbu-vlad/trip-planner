@@ -84,7 +84,7 @@ const navLinks = (leg: LegInfo) => {
   ];
 };
 
-/* ---------- Nearby points of interest (map click → top 5 within 2 km) ---------- */
+/* ---------- Nearby points of interest (map click → top 5 within 200 m) ---------- */
 
 interface NearbyPoi {
   name: string;
@@ -112,33 +112,63 @@ function poiLabel(tags: Record<string, string | undefined>): string | null {
   return null;
 }
 
+/** Overpass endpoints, tried in order — the main instance rate-limits
+ *  aggressively (502s), so a failing request falls back to the mirror. */
+const OVERPASS_ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+];
+
 /**
  * Query the Overpass API for notable OSM points of interest within `radius`
  * metres of (lat, lng), dedupe by name, sort by distance and return the top
- * five. Returns [] on any failure — the popup simply says "nothing found".
+ * five. Small radius on purpose: 2 km scans were slow and frequently 502'd.
+ * Returns [] on any failure — the popup simply says "nothing found".
  */
-async function fetchNearbyPois(lat: number, lng: number, radius = 2000): Promise<NearbyPoi[]> {
+async function fetchNearbyPois(lat: number, lng: number, radius = 200): Promise<NearbyPoi[]> {
   const around = `around:${radius},${lat},${lng}`;
   const query =
-    `[out:json][timeout:15];(` +
+    `[out:json][timeout:10];(` +
     `node["tourism"~"^(attraction|museum|viewpoint|artwork|gallery|zoo|theme_park|aquarium)$"](${around});` +
     `node["historic"~"^(monument|castle|fort|ruins|memorial|archaeological_site|city_gate|historic_buildings)$"](${around});` +
     `node["leisure"="park"](${around});` +
     `node["natural"~"^(peak|beach)$"](${around});` +
     `node["amenity"~"^(theatre|cinema)$"](${around});` +
-    `);out 100;`;
-  const res = await fetch(
-    `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`
-  );
-  if (!res.ok) throw new Error(`overpass ${res.status}`);
-  const json = (await res.json()) as {
-    elements?: {
-      type: string;
-      lat?: number;
-      lon?: number;
-      tags?: Record<string, string>;
-    }[];
-  };
+    `);out 50;`;
+  for (const base of OVERPASS_ENDPOINTS) {
+    // Hard client-side timeout — a stuck Overpass query must not leave the
+    // popup on "Looking for places…" forever.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(`${base}?data=${encodeURIComponent(query)}`, {
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`overpass ${res.status}`);
+      const json = (await res.json()) as {
+        elements?: {
+          type: string;
+          lat?: number;
+          lon?: number;
+          tags?: Record<string, string>;
+        }[];
+      };
+      return parseNearbyPois(json, lat, lng);
+    } catch {
+      // This endpoint failed/slow — try the next one.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return [];
+}
+
+/** Dedupe named nodes, map to friendly labels, sort by distance, top five. */
+function parseNearbyPois(
+  json: { elements?: { type: string; lat?: number; lon?: number; tags?: Record<string, string> }[] },
+  lat: number,
+  lng: number
+): NearbyPoi[] {
   const seen = new Set<string>();
   const pois: NearbyPoi[] = [];
   for (const el of json.elements ?? []) {
@@ -153,6 +183,8 @@ async function fetchNearbyPois(lat: number, lng: number, radius = 2000): Promise
   }
   return pois.sort((a, b) => a.distKm - b.distKm).slice(0, 5);
 }
+
+const NEARBY_LABEL = "200 m";
 
 export default function TripMap() {
   const { accommodations, transports, activities, loading, refresh } = useTripData();
@@ -245,7 +277,7 @@ export default function TripMap() {
           <strong>${escapeHtml(label)}</strong>
           ${name ? "" : `<br>${lat.toFixed(5)}, ${lng.toFixed(5)}`}
           <div data-nearby style="margin-top:6px;font-size:11px;opacity:.65">
-            Looking for places within 2 km…
+            Looking for places within ${NEARBY_LABEL}…
           </div>
           ${
             editable
@@ -267,7 +299,7 @@ export default function TripMap() {
         seed(label, lat, lng);
       });
 
-      /* Nearby POIs: top 5 notable OSM points within 2 km, closest first.
+      /* Nearby POIs: top 5 notable OSM points within 200 m, closest first.
          Fills the [data-nearby] slot once Overpass answers; a newer click
          (bumped seq) makes this response stale so it's dropped. */
       const seq = ++nearbySeqRef.current;
@@ -277,12 +309,12 @@ export default function TripMap() {
           const slot = popup.getElement()?.querySelector<HTMLElement>("[data-nearby]");
           if (!slot) return;
           if (pois.length === 0) {
-            slot.innerHTML = `<span style="font-size:11px;opacity:.65">No notable places within 2 km.</span>`;
+            slot.innerHTML = `<span style="font-size:11px;opacity:.65">No notable places within ${NEARBY_LABEL}.</span>`;
             return;
           }
           slot.style.opacity = "1";
           slot.innerHTML =
-            `<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.6">Nearby · 2 km</div>` +
+            `<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.6">Nearby · ${NEARBY_LABEL}</div>` +
             pois
               .map(
                 (p, i) =>
@@ -1137,7 +1169,7 @@ export default function TripMap() {
             between them (OSRM). Pick a day, then tap a segment or a row to
             highlight it on the map.
             {editable &&
-              " Search a place or click any point — the popup lists the top 5 nearby places (within 2 km), and any of them can become an activity via the assistant."}
+              " Search a place or click any point — the popup lists the top 5 nearby places (within 200 m), and any of them can become an activity via the assistant."}
           </p>
         </div>
       </Reveal>
@@ -1258,7 +1290,7 @@ export default function TripMap() {
       {editable && (
         <p className="text-xs text-muted">
           Tip: click any point on the map — or search a place — to see the top
-          5 nearby spots (within 2 km) and add one as an activity with the
+          5 nearby spots (within 200 m) and add one as an activity with the
           assistant (photos and details go in the chat).
         </p>
       )}

@@ -203,6 +203,22 @@ body {
   }
 }
 
+/* One-shot highlight ring for the itinerary card the booking assistant just
+   added/updated (added by the focus effect, removed after ~2.8s). */
+.item-focus-flash {
+  animation: item-focus-flash 1.3s ease-in-out 2;
+  border-radius: 1.25rem;
+}
+@keyframes item-focus-flash {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: 0 0 0 4px oklch(from var(--accent) l c h / 0.45);
+  }
+}
+
 /* Scroll shadows for scrollable areas (audit lists): fades tinted with the
    glass surface color so they blend on any background. */
 .scroll-fade-top,

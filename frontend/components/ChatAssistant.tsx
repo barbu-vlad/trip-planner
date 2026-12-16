@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useTrip } from "@/lib/trip";
 import { onAssistantSeed } from "@/lib/assistantBus";
+import { setPendingFocus } from "@/lib/focusBus";
 import { useRates, convert } from "@/lib/rates";
 import { Icon, type IconName } from "@/components/Icon";
 
@@ -170,8 +172,12 @@ async function uploadImage(dataUrl: string): Promise<string | null> {
 export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
   const { canEdit } = useAuth();
   const { trip, slug } = useTrip();
+  const router = useRouter();
   const rates = useRates();
   const [open, setOpen] = useState(false);
+  /** Last successfully applied create/update — handed to the itinerary page
+   *  when the assistant closes, so it can scroll to & highlight the item. */
+  const [pendingFocus, setPending] = useState<{ entity: string; id: number } | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [images, setImages] = useState<string[]>([]);
@@ -309,14 +315,20 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
           const url = await uploadImage(msg.images[0]);
           if (url) payload.image_url = url;
         }
+        // Remember the item so closing the assistant can navigate to the
+        // itinerary and highlight it (creates return the full inserted row).
+        let focusId: number | undefined;
         if (p.action === "delete" && p.id) {
           if (!window.confirm(`Delete ${p.label || `#${p.id}`}?`)) return;
           await api.remove(path, p.id);
         } else if (p.action === "update" && p.id) {
           await api.update(path, p.id, payload);
+          focusId = p.id;
         } else {
-          await api.create(path, payload);
+          const created = await api.create<{ id?: number }>(path, payload);
+          focusId = created?.id;
         }
+        if (focusId != null) setPending({ entity: p.entity, id: focusId });
         // The trip just changed: cut the conversation context here so the
         // next message starts fresh (existing items are re-read from the DB
         // on every request anyway) and leave a visible divider.
@@ -367,6 +379,22 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     [messages, applyProposal]
   );
 
+  /**
+   * Close the panel. If suggestions were applied before closing: refresh the
+   * trip data mounted on the current pages (invalidate), hand the last
+   * applied item to the itinerary via the focus bus and navigate there — the
+   * itinerary then scrolls to and highlights it (and widens the global
+   * status filter to "all" if the item is a draft that would stay hidden).
+   */
+  const closeAssistant = useCallback(() => {
+    setOpen(false);
+    if (!pendingFocus) return;
+    onChanged?.();
+    setPendingFocus(pendingFocus);
+    setPending(null);
+    if (slug) router.push(`/${slug}`);
+  }, [pendingFocus, onChanged, slug, router]);
+
   if (!editable) return null;
 
   const currency = trip?.currency || "RON";
@@ -377,7 +405,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
           12px margin + safe-area inset); from sm: up it returns to the corner. */}
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => (open ? closeAssistant() : setOpen(true))}
         aria-label={open ? "Close assistant" : "Open booking assistant"}
         className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-5 z-50 flex items-center justify-center rounded-full shadow-xl shadow-foreground/20 transition hover:scale-105 active:scale-95 sm:bottom-5"
         style={{
@@ -396,11 +424,14 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         )}
       </button>
 
-      {/* Panel — above the raised toggle button on mobile (dock + button
-          height); plain bottom-24 from sm: up. */}
+      {/* Panel — on mobile a bottom sheet anchored to the screen edge: it
+          covers the floating dock (z-40) and the toggle button, so nothing
+          pokes out from under it; the header × closes it. From sm: up it's
+          the classic floating card above the corner button. */}
       {open && (
         <div
-          className="fixed bottom-[calc(9.75rem+env(safe-area-inset-bottom))] right-5 z-50 flex max-h-[70vh] w-[min(30rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-3xl border border-foreground/15 bg-background/95 shadow-2xl backdrop-blur-xl sm:bottom-24 sm:max-h-[82vh]"
+          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-3xl border border-foreground/15 bg-background/95 shadow-2xl backdrop-blur-xl sm:inset-x-auto sm:bottom-24 sm:right-5 sm:max-h-[82vh] sm:w-[min(30rem,calc(100vw-2.5rem))] sm:rounded-3xl"
+          style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
           role="dialog"
           aria-label="Booking assistant"
         >
@@ -423,7 +454,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={closeAssistant}
               aria-label="Close assistant"
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-foreground/8 hover:text-foreground"
             >

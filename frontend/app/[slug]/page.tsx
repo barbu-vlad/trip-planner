@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Button, Card, Chip } from "@heroui/react";
 import { Skeleton } from "@/components/Skeleton";
 import { useTripData } from "@/lib/useTripData";
@@ -14,7 +14,8 @@ import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
 import { api } from "@/lib/api";
-import { useStatusFilter, passesStatusFilter } from "@/lib/statusFilter";
+import { useStatusFilter, passesStatusFilter, setStatusFilter } from "@/lib/statusFilter";
+import { usePendingFocus, takePendingFocus } from "@/lib/focusBus";
 import Reveal from "@/components/Reveal";
 import { fmtDate, money, tripDateLabel } from "@/lib/types";
 import type { Accommodation, Activity, Flight, Transport } from "@/lib/types";
@@ -44,6 +45,10 @@ type TimelineEvent = {
    *  coordinates, so they carry none). Used to attach the driving leg that
    *  arrives at this event. */
   wpKey?: string;
+  /** Underlying item (entity + id) — the card's DOM anchor so the booking
+   *  assistant can scroll to & highlight a freshly applied suggestion. */
+  entity?: string;
+  itemId?: number;
 };
 
 const NIGHT_LABEL = (n: number | null) =>
@@ -114,6 +119,56 @@ export default function ItineraryPage() {
     }
   };
 
+
+  // Handoff from the booking assistant: an item was just applied and the
+  // assistant closed, navigating here. Un-hide anything that would keep it
+  // invisible, then scroll to its card and flash it once.
+  const pendingFocus = usePendingFocus();
+  useEffect(() => {
+    if (loading || !pendingFocus) return;
+    const { entity, id } = pendingFocus;
+    const lists = {
+      accommodations,
+      flights,
+      activities,
+      transports,
+    } as Record<string, { id: number; plan_status?: string | null }[]>;
+    const item = lists[entity]?.find((x) => x.id === id);
+    takePendingFocus(); // consume once — later renders must not re-trigger
+    if (!item) return;
+    // A draft hidden by the global "confirmed only" filter: widen it to "all".
+    if ((item.plan_status ?? "confirmed") === "draft" && statusFilter === "confirmed")
+      setStatusFilter("all");
+    // Also un-hide the type filter covering this entity's cards, otherwise
+    // the item would still be filtered out of the timeline.
+    const kinds: EventType[] =
+      entity === "accommodations"
+        ? ["checkin", "checkout"]
+        : entity === "flights"
+          ? ["flight"]
+          : entity === "activities"
+            ? ["activity"]
+            : entity === "transports"
+              ? ["transport"]
+              : [];
+    setHiddenTypes((prev) => {
+      if (!kinds.some((k) => prev.has(k))) return prev;
+      const next = new Set(prev);
+      kinds.forEach((k) => next.delete(k));
+      return next;
+    });
+    // After the filter changes re-render: scroll into view + one flash.
+    // (No cleanup: takePendingFocus above notifies subscribers and re-runs
+    // this effect; cancelling the timer there would kill the scroll. The
+    // lookup guard makes it safe if the page unmounts in the meantime.)
+    window.setTimeout(() => {
+      const el = document.getElementById(`item-${entity}:${id}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("item-focus-flash");
+      window.setTimeout(() => el.classList.remove("item-focus-flash"), 2800);
+    }, 180);
+  }, [pendingFocus, loading, accommodations, flights, activities, transports, statusFilter]);
 
   // Road distance / driving time between consecutive stops (shared OSRM
   // routing with the map page; empty until loaded or if OSRM is unreachable).
@@ -228,6 +283,8 @@ export default function ItineraryPage() {
       kind: "flight",
       status: f.plan_status,
       accent: meta.color,
+      entity: "flights",
+      itemId: f.id,
       node: (
         <FlightCard
           flight={f}
@@ -242,7 +299,7 @@ export default function ItineraryPage() {
   for (const a of accommodations) {
     if (a.check_out) {
       const meta = bulletMeta("checkout");
-      events.push({ date: a.check_out, order: 1, kind: "checkout", status: a.plan_status, accent: meta.color, wpKey: `checkout-${a.id}`, node: (
+      events.push({ date: a.check_out, order: 1, kind: "checkout", status: a.plan_status, accent: meta.color, wpKey: `checkout-${a.id}`, entity: "accommodations", itemId: a.id, node: (
         <CheckOutCard
           stay={a}
           accent={meta.color}
@@ -253,7 +310,7 @@ export default function ItineraryPage() {
     }
     if (a.check_in) {
       const meta = bulletMeta("checkin");
-      events.push({ date: a.check_in, order: 3, kind: "checkin", status: a.plan_status, accent: meta.color, wpKey: `checkin-${a.id}`, node: (
+      events.push({ date: a.check_in, order: 3, kind: "checkin", status: a.plan_status, accent: meta.color, wpKey: `checkin-${a.id}`, entity: "accommodations", itemId: a.id, node: (
         <CheckInCard
           stay={a}
           accent={meta.color}
@@ -274,6 +331,8 @@ export default function ItineraryPage() {
       category: act.category,
       accent: meta.color,
       wpKey: `activity-${act.id}`,
+      entity: "activities",
+      itemId: act.id,
       node: (
         <ActivityCard
           activity={act}
@@ -296,6 +355,8 @@ export default function ItineraryPage() {
       category: t.category,
       accent: meta.color,
       wpKey: `transport-${t.id}`,
+      entity: "transports",
+      itemId: t.id,
       node: (
         <TransportCard
           transport={t}
@@ -338,6 +399,8 @@ export default function ItineraryPage() {
       kind: EventType;
       status?: string | null;
       category?: string | null;
+      entity?: string;
+      itemId?: number;
     }[];
   }[] = [];
   visibleEvents.forEach((ev, i) => {
@@ -360,6 +423,8 @@ export default function ItineraryPage() {
       kind: ev.kind,
       status: ev.status,
       category: ev.category,
+      entity: ev.entity,
+      itemId: ev.itemId,
     });
   });
 
@@ -538,7 +603,10 @@ export default function ItineraryPage() {
               </span>
             </h2>
             {day.events.map((ev) => (
-              <div key={ev.id}>
+              <div
+                key={ev.id}
+                id={ev.entity && ev.itemId != null ? `item-${ev.entity}:${ev.itemId}` : undefined}
+              >
                 {/* Driving connector between the previous stop and this card
                     (road distance + estimated time, same OSRM data as the map) */}
                 {ev.leg && (
