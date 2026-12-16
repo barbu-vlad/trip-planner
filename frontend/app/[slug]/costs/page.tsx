@@ -22,7 +22,7 @@ import { ChatAssistant } from "@/components/ChatAssistant";
 import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
-import { DateField } from "@/components/DateField";
+import { DateTimeField } from "@/components/DateField";
 import { EmptyState } from "@/components/EmptyState";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { SharedElementTransition } from "react-aria-components";
@@ -1438,11 +1438,11 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
     // the native browser pickers looked nothing like the rest of the form.
     if (type === "date")
       return (
-        <DateField label={label} value={form[name] ?? ""} onChange={setValue(name)} />
+        <DateTimeField label={label} value={form[name] ?? ""} onChange={setValue(name)} />
       );
     if (type === "datetime-local")
       return (
-        <DateField
+        <DateTimeField
           label={label}
           withTime
           value={form[name] ?? ""}
@@ -1526,13 +1526,13 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                             Duration is UI-only ("hh:mm") — parsed into
                             duration_min on save. */}
                         <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
-                          <DateField
+                          <DateTimeField
                             label="Departs"
                             withTime
                             value={form.dep_sched ?? ""}
                             onChange={setValue("dep_sched")}
                           />
-                          <DateField
+                          <DateTimeField
                             label="Arrives"
                             withTime
                             value={form.arr_sched ?? ""}
