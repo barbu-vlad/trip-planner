@@ -1362,6 +1362,21 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
         for (const f of ["dep_sched", "arr_sched"]) {
           if (payload[f]) payload[f] = String(payload[f]).slice(0, 16).replace("T", " ");
         }
+        // Departs/Arrives carry the full date+time — split them back into
+        // the stored columns so the timeline (which groups by flight_date
+        // and shows dep_time/arr_time) stays in sync.
+        const depD = String(payload.dep_sched ?? "");
+        if (depD) {
+          payload.flight_date = depD.slice(0, 10);
+          const t = depD.slice(11, 16);
+          if (t) payload.dep_time = t;
+        }
+        const arrD = String(payload.arr_sched ?? "");
+        if (arrD) {
+          payload.arr_date = arrD.slice(0, 10);
+          const t = arrD.slice(11, 16);
+          if (t) payload.arr_time = t;
+        }
         payload.sched_manual = payload.sched_manual === "true";
         // "hh:mm" duration -> minutes (UI-only key, never sent as-is).
         const hm = String(payload.duration_hm ?? "").trim();
@@ -1469,8 +1484,6 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                         {field("airline", "Airline")}
                         {field("aircraft", "Aircraft (e.g. Boeing 737-800)")}
                         {field("booking_ref", "Booking reference")}
-                        {field("flight_date", "Departure date", "date")}
-                        {field("arr_date", "Arrival date", "date")}
                         {/* Departure / destination share one row (the map
                             draws its flight arc from both ends) — a paired
                             wrapper keeps them side by side instead of
@@ -1917,6 +1930,14 @@ function blankForm(kind: string, item: Item | null): Record<string, string> {
     // datetime-local inputs want "YYYY-MM-DDTHH:MM"; the DB stores a space.
     for (const f of ["dep_sched", "arr_sched"]) {
       if (base[f]) base[f] = base[f].slice(0, 16).replace(" ", "T");
+    }
+    // Departs/Arrives are the form's single source for date+time: when the
+    // sched columns are empty, build them from the stored date/time parts.
+    if (!base.dep_sched && base.flight_date && base.dep_time && base.dep_time !== "-")
+      base.dep_sched = `${base.flight_date}T${base.dep_time}`;
+    if (!base.arr_sched) {
+      const ad = base.arr_date || base.flight_date;
+      if (ad && base.arr_time && base.arr_time !== "-") base.arr_sched = `${ad}T${base.arr_time}`;
     }
     // Prefill the hh:mm duration input from the stored minutes.
     const dm = Number((item as unknown as Record<string, unknown>)?.duration_min);
