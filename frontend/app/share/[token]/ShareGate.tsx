@@ -43,6 +43,18 @@ export default function ShareGate({ children }: { children: ReactNode }) {
 
   const passKey = `share_pass_${token}`;
 
+  // Tab switches remount this component: without this flag the password
+  // form paints for a split second before the auto-unlock effect below
+  // runs. Seed it from the stored password so the first paint is already
+  // the "opening" state, never the gate.
+  const [restoring, setRestoring] = useState(() => {
+    try {
+      return Boolean(token && sessionStorage.getItem(`share_pass_${token}`));
+    } catch {
+      return false;
+    }
+  });
+
   /** Fetch the trip payload with a scoped access token. */
   const fetchData = useCallback(
     async (tk: string, at: string): Promise<ShareData> => {
@@ -107,7 +119,10 @@ export default function ShareGate({ children }: { children: ReactNode }) {
     } catch {
       /* private mode */
     }
-    if (stored) void unlock(stored);
+    if (stored) {
+      setRestoring(true);
+      void unlock(stored).finally(() => setRestoring(false));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
@@ -148,6 +163,19 @@ export default function ShareGate({ children }: { children: ReactNode }) {
         <p className="text-sm text-muted">
           This share link has expired or was revoked by the trip owner.
         </p>
+      </GateFrame>
+    );
+  }
+
+  // ---------- Restoring a stored session (never show the gate) ----------
+  if (!data && restoring) {
+    return (
+      <GateFrame>
+        <span className="flex size-14 animate-pulse items-center justify-center rounded-3xl bg-accent/12 text-2xl text-accent">
+          <Icon name="compass" />
+        </span>
+        <h1 className="font-display text-2xl font-bold">Opening the trip…</h1>
+        <p className="text-sm text-muted">One moment — checking your access.</p>
       </GateFrame>
     );
   }
