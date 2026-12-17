@@ -1207,7 +1207,10 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
   };
   return (
     <Card
-      className={`tl-card group overflow-hidden ${editHref ? "cursor-pointer" : ""}`}
+      // `p-0! gap-0!` cancels HeroUI's default `.card { p-4; gap-3 }` so the
+      // inner stubs' own padding is the only inset — same as TimelineAccordion,
+      // otherwise the flight card is double-padded vs the other cards.
+      className={`tl-card group overflow-hidden p-0! gap-0! ${editHref ? "cursor-pointer" : ""}`}
       // 4px category stripe on the left, hairline border in the bullet colour.
       style={{
         ...(accent
@@ -1231,8 +1234,10 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
       aria-label={editHref ? `Edit flight ${f.code}` : undefined}
     >
       <div className="sm:grid sm:grid-cols-12">
-        {/* ── Left ticket stub: flight identity, route, times ── */}
-        <div className="flex flex-col gap-1.5 p-4 sm:col-span-7 sm:p-5">
+        {/* ── Left ticket stub: flight identity, route, times ──
+            `p-2.5 sm:p-3` matches the other timeline cards' content inset
+            (accordion rows use px-2.5/px-3), so left edges line up across cards. */}
+        <div className="flex flex-col gap-1.5 p-2.5 sm:col-span-7 sm:p-3">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted">
             Flight {f.code}
             {f.airline ? <span className="normal-case tracking-normal"> · {f.airline}</span> : null}
@@ -1304,7 +1309,7 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
         </div>
 
         {/* ── Right ticket stub, perforated divider: status, money, ref ── */}
-        <div className="boarding-pass-divider mt-3 flex flex-col justify-between gap-3 bg-surface-secondary/40 p-4 sm:col-span-5 sm:mt-0 sm:p-5">
+        <div className="boarding-pass-divider mt-3 flex flex-col justify-between gap-3 bg-surface-secondary/40 p-2.5 sm:col-span-5 sm:mt-0 sm:p-3">
           <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
             <StatusSelect status={f.plan_status} onChange={onStatusChange} ariaLabel="Flight status" />
             <FlightStatusChip flight={f} />
