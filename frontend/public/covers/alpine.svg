@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <defs>
+    <linearGradient id="alpSky" x1="0" y1="0" x2="0" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14282D"/>
+      <stop offset="60%" stop-color="#285258"/>
+      <stop offset="100%" stop-color="#D99B66"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#alpSky)"/>
+  <path d="M0 340 L155 170 L295 280 L455 128 L615 275 L730 185 L800 245 L800 500 L0 500 Z" fill="#18393D"/>
+  <path d="M455 128 L508 184 L470 192 L455 170 L432 196 L406 180 Z" fill="#FAF8F5" fill-opacity="0.75"/>
+  <path d="M0 380 L215 235 L380 345 L565 215 L800 355 L800 500 L0 500 Z" fill="#0E2629"/>
+  <path d="M310 500 C330 435, 430 415, 460 365 C482 328, 435 305, 465 275" stroke="#D96B43" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 0"/>
+</svg>

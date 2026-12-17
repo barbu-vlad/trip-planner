@@ -183,9 +183,12 @@ export default function AdminPage() {
 
   return (
     <div className="flex flex-col gap-8">
-      <div>
-        <h1 className="font-display text-3xl font-bold">
-          Admin <span className="text-gradient">panel</span>
+      <div className="border-b border-border/75 pb-3">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent">
+          Workspace Administration
+        </p>
+        <h1 className="mt-0.5 font-display text-3xl sm:text-4xl">
+          Admin <span className="text-gradient italic">Console</span>
         </h1>
         <p className="mt-1 text-sm text-muted">
           Activate signed-up members, assign them to trips and grant editor
@@ -210,7 +213,12 @@ export default function AdminPage() {
           )}
         </h2>
         {pending.length === 0 && (
-          <p className="text-sm text-muted">No one is waiting for approval.</p>
+          <div className="flex items-center gap-3 rounded-2xl border border-dashed border-border bg-surface/65 px-4 py-4 text-sm text-muted">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent/10 text-xs text-accent">
+              <Icon name="check" />
+            </span>
+            <span>No one is waiting for approval right now.</span>
+          </div>
         )}
         {pending.map((u, i) => (
           <Reveal key={u.id} delay={i * 50}>
@@ -440,18 +448,18 @@ function AdminLoginCard() {
   };
 
   return (
-    <div className="mx-auto flex max-w-sm flex-col gap-4 pt-10">
-      <div className="flex flex-col items-center gap-2 text-center">
-        <span className="flex size-14 items-center justify-center rounded-full bg-accent text-2xl text-accent-foreground shadow-surface">
-          🛡️
+    <div className="mx-auto flex max-w-sm flex-col gap-5 pt-10">
+      <div className="flex flex-col items-center gap-2.5 text-center">
+        <span className="flex size-14 items-center justify-center rounded-2xl bg-accent text-2xl text-accent-foreground shadow-md">
+          <Icon name="shield" />
         </span>
-        <h1 className="font-display text-2xl font-bold">Admin sign in</h1>
+        <h1 className="font-display text-3xl">Admin sign in</h1>
         <p className="text-sm text-muted">
           This page manages trips and users. Members sign in with a passkey
           from the trip pages instead.
         </p>
       </div>
-      <Card className="flex flex-col gap-3 p-5">
+      <Card className="flex flex-col gap-3.5 border border-border p-5 shadow-sm">
         <TextField value={username} onChange={(v) => setUsername(String(v ?? ""))}>
           <Label>Username</Label>
           <Input autoFocus autoComplete="username" />
@@ -467,12 +475,12 @@ function AdminLoginCard() {
           />
         </TextField>
         {error && <p className="text-sm text-danger">{error}</p>}
-        <Button variant="primary" isPending={busy} onPress={submit}>
+        <Button variant="primary" fullWidth className="min-h-10" isPending={busy} onPress={submit}>
           Sign in as admin
         </Button>
         <Link
           href="/"
-          className="text-center text-sm text-muted underline-offset-2 hover:underline"
+          className="pt-1 text-center text-sm text-muted underline-offset-2 hover:text-foreground hover:underline"
         >
           ← Back to trips
         </Link>
@@ -573,6 +581,13 @@ function RoleSelect({
   );
 }
 
+const COVER_PRESETS = [
+  { label: "Highlands & Skye", url: "/covers/highlands.png" },
+  { label: "Coastal Islands", url: "/covers/coastal.svg" },
+  { label: "Alpine Road Trip", url: "/covers/alpine.svg" },
+  { label: "Historic City", url: "/covers/city.svg" },
+];
+
 function TripsSection({ trips, onCreated }: { trips: Trip[]; onCreated: () => void }) {
   const rates = useRates();
   const [open, setOpen] = useState(false);
@@ -583,6 +598,18 @@ function TripsSection({ trips, onCreated }: { trips: Trip[]; onCreated: () => vo
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+
+  // Support deep link from Landing page (`/?newTrip=1` -> `/admin?newTrip=1`).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("newTrip") === "1") {
+      setEditingId(null);
+      setForm({ currency: "RON" });
+      setLogoUrl("/covers/highlands.png");
+      setOpen(true);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
 
   const set = (k: string) => (v: unknown) => {
     setForm((f) => ({ ...f, [k]: v == null ? "" : String(v) }));
@@ -706,10 +733,11 @@ function TripsSection({ trips, onCreated }: { trips: Trip[]; onCreated: () => vo
                 </span>
               </Link>
               <button
-                className="mt-1 self-start text-sm text-accent underline-offset-2 hover:underline"
+                type="button"
+                className="mt-2 inline-flex min-h-9 cursor-pointer items-center gap-1.5 self-start rounded-lg border border-border bg-surface-secondary/70 px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:border-accent/50 hover:text-accent"
                 onClick={() => openEdit(t)}
               >
-                <Icon name="edit" className="mr-1" /> Edit trip
+                <Icon name="edit" /> Edit trip
               </button>
             </div>
           </Reveal>
@@ -734,18 +762,37 @@ function TripsSection({ trips, onCreated }: { trips: Trip[]; onCreated: () => vo
               )}
             </div>
           )}
-          {/* Logo upload replaces the emoji flag — same control as photos */}
           <PhotoField
             value={logoUrl}
             onChange={(v) => {
               setLogoUrl(v);
               setDirty(true);
             }}
-            label="Trip logo"
-            hint="Shown in the header and trip cards. Paste a link or upload a picture."
+            label="Trip cover artwork"
+            hint="Full-bleed 16:10 cover shown on the trip shelf. Upload an image, paste a URL, or pick a preset below."
             shape="rounded"
-            previewSize={64}
+            previewSize={72}
           />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-xs text-muted">Cover presets:</span>
+            {COVER_PRESETS.map((preset) => (
+              <button
+                key={preset.url}
+                type="button"
+                onClick={() => {
+                  setLogoUrl(preset.url);
+                  setDirty(true);
+                }}
+                className={`min-h-8 cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  logoUrl === preset.url
+                    ? "border-accent bg-accent/12 text-accent"
+                    : "border-border bg-surface text-muted hover:text-foreground"
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {field("title", "Title *")}
             {field("subtitle", "Subtitle (gradient part)")}

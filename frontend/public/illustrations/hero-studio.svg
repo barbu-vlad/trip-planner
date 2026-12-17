@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 420" fill="none">
+  <defs>
+    <linearGradient id="cardGrad" x1="0" y1="0" x2="560" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B5D51" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="#D96B43" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#4F46E5" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="pineGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B5D51"/>
+      <stop offset="100%" stop-color="#147D6E"/>
+    </linearGradient>
+    <filter id="softShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0D1619" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+
+  <!-- Map Studio Canvas -->
+  <rect x="20" y="20" width="520" height="380" rx="24" fill="url(#cardGrad)" stroke="#0B5D51" stroke-opacity="0.22" stroke-width="1.5"/>
+
+  <!-- Topographic Contour Lines -->
+  <g stroke="#0B5D51" stroke-opacity="0.16" stroke-width="1.25" fill="none">
+    <path d="M36 110 C120 68, 210 142, 310 96 C395 56, 468 92, 524 72"/>
+    <path d="M36 156 C135 112, 232 186, 332 136 C412 96, 475 132, 524 114"/>
+    <path d="M36 212 C145 172, 240 245, 355 188 C430 150, 480 182, 524 166"/>
+    <path d="M36 276 C140 244, 255 304, 372 248 C444 214, 488 238, 524 228"/>
+    <ellipse cx="395" cy="145" rx="68" ry="34"/>
+    <ellipse cx="395" cy="145" rx="38" ry="18"/>
+  </g>
+
+  <!-- Dotted Flight Arc -->
+  <path d="M98 308 Q 210 128 386 154" stroke="#4F46E5" stroke-width="2.2" stroke-dasharray="4 8" stroke-linecap="round"/>
+
+  <!-- OSRM Winding Driving Route -->
+  <path d="M386 154 C350 182, 318 164, 286 196 C252 230, 216 205, 186 244 C162 274, 134 282, 98 308" stroke="#0B5D51" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M286 196 C252 230, 216 205, 186 244" stroke="#10B981" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Route Waypoint Pins -->
+  <g filter="url(#softShadow)">
+    <!-- Pin 1: Flight / Airport -->
+    <circle cx="386" cy="154" r="15" fill="#4F46E5" stroke="#FAF8F5" stroke-width="2.5"/>
+    <path d="M381 155 L391 151 L388 159 L385 156 Z" fill="#FAF8F5"/>
+
+    <!-- Pin 2: Stay #1 -->
+    <circle cx="286" cy="196" r="15" fill="url(#pineGrad)" stroke="#FAF8F5" stroke-width="2.5"/>
+    <text x="286" y="200" text-anchor="middle" fill="#FAF8F5" font-family="ui-monospace, monospace" font-size="11" font-weight="700">1</text>
+
+    <!-- Pin 3: Scenic Activity -->
+    <circle cx="186" cy="244" r="15" fill="#E05246" stroke="#FAF8F5" stroke-width="2.5"/>
+    <circle cx="186" cy="244" r="4.5" fill="#FAF8F5"/>
+
+    <!-- Pin 4: Stay #2 -->
+    <circle cx="98" cy="308" r="15" fill="#D96B43" stroke="#FAF8F5" stroke-width="2.5"/>
+    <text x="98" y="312" text-anchor="middle" fill="#FAF8F5" font-family="ui-monospace, monospace" font-size="11" font-weight="700">2</text>
+  </g>
+
+  <!-- Floating Miniature Boarding Pass Card -->
+  <g filter="url(#softShadow)" transform="translate(52, 48)">
+    <rect width="236" height="96" rx="14" fill="#FAF8F5" stroke="#E5E0D8" stroke-width="1.2"/>
+    <rect x="0" y="14" width="4" height="68" rx="2" fill="#4F46E5"/>
+    <line x1="158" y1="10" x2="158" y2="86" stroke="#D6D0C4" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <text x="18" y="27" fill="#64748B" font-family="system-ui, sans-serif" font-size="9" font-weight="700" letter-spacing="0.08em">BOARDING PASS · FR838</text>
+    <text x="18" y="54" fill="#112224" font-family="ui-monospace, monospace" font-size="20" font-weight="700">OTP → EDI</text>
+    <text x="18" y="75" fill="#475569" font-family="ui-monospace, monospace" font-size="10">11:40 EEST · 03h 45m</text>
+    <rect x="171" y="20" width="52" height="18" rx="5" fill="#10B981" fill-opacity="0.16"/>
+    <text x="197" y="32" text-anchor="middle" fill="#047857" font-family="system-ui, sans-serif" font-size="8.5" font-weight="700">ON TIME</text>
+    <text x="172" y="58" fill="#64748B" font-family="system-ui, sans-serif" font-size="8.5">REF</text>
+    <text x="172" y="74" fill="#112224" font-family="ui-monospace, monospace" font-size="12" font-weight="700">D15NGF</text>
+  </g>
+
+  <!-- Floating OSRM Telemetry & Group Ledger Card -->
+  <g filter="url(#softShadow)" transform="translate(264, 268)">
+    <rect width="244" height="100" rx="14" fill="#142126" stroke="#2A3E46" stroke-width="1.2"/>
+    <text x="18" y="28" fill="#38C9B0" font-family="system-ui, sans-serif" font-size="9" font-weight="700" letter-spacing="0.1em">ROUTE &amp; GROUP LEDGER</text>
+    <text x="18" y="53" fill="#F2EFE9" font-family="ui-monospace, monospace" font-size="16" font-weight="700">1,573 km · 10 days</text>
+    <rect x="18" y="68" width="208" height="7" rx="3.5" fill="#24373E"/>
+    <rect x="18" y="68" width="112" height="7" rx="3.5" fill="#38C9B0"/>
+    <rect x="132" y="68" width="52" height="7" rx="3.5" fill="#818CF8"/>
+    <rect x="186" y="68" width="40" height="7" rx="3.5" fill="#F97316"/>
+    <text x="18" y="90" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="9.5">4 travelers · settled automatically</text>
+  </g>
+</svg>

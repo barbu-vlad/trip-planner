@@ -7,11 +7,13 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { usePathname, useParams } from "next/navigation";
 import { ShareContext, type ShareData } from "@/lib/shareContext";
 import { API_BASE } from "@/lib/api";
 import { fmtDate } from "@/lib/types";
 import { Icon, type IconName } from "@/components/Icon";
+import ThemeToggle from "@/components/ThemeToggle";
 
 /**
  * Gate + chrome for the read-only shared trip (/share/<token>…).
@@ -25,8 +27,8 @@ import { Icon, type IconName } from "@/components/Icon";
 
 const TABS: { segment: string; label: string; icon: IconName }[] = [
   { segment: "", label: "Itinerary", icon: "calendar" },
-  { segment: "map", label: "Map", icon: "compass" },
-  { segment: "costs", label: "Costs", icon: "euro" },
+  { segment: "map", label: "Map", icon: "map" },
+  { segment: "costs", label: "Costs", icon: "wallet" },
 ];
 
 export default function ShareGate({ children }: { children: ReactNode }) {
@@ -241,29 +243,28 @@ export default function ShareGate({ children }: { children: ReactNode }) {
                   </div>
                 </div>
               </div>
+              <ThemeToggle />
             </div>
             <nav className="flex items-center gap-1.5" aria-label="Shared trip sections">
               {TABS.map((t) => {
                 const href = t.segment ? `${base}/${t.segment}` : base;
-                // The itinerary tab matches ONLY the base path (so /map and
-                // /costs don't also highlight it via the prefix rule).
                 const active =
                   t.segment === ""
                     ? curPath === base || curPath === `${base}/`
                     : curPath.startsWith(`${base}/${t.segment}`);
                 return (
-                  <a
+                  <Link
                     key={t.label}
                     href={href}
                     aria-current={active ? "page" : undefined}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm transition-all ${
+                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm no-underline transition-all ${
                       active
                         ? "bg-accent font-semibold text-accent-foreground shadow-md shadow-accent/25"
-                        : "bg-foreground/[0.05] hover:bg-foreground/[0.1] dark:bg-foreground/[0.08]"
+                        : "bg-foreground/[0.05] text-foreground hover:bg-foreground/[0.1] dark:bg-foreground/[0.08]"
                     }`}
                   >
                     <Icon name={t.icon} /> {t.label}
-                  </a>
+                  </Link>
                 );
               })}
             </nav>

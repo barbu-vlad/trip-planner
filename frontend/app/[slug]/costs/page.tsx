@@ -40,8 +40,8 @@ type Item = Accommodation | Flight | Transport | Activity;
 
 export default function CostsPage() {
   const { accommodations, flights, transports, activities, loading, error, refresh } = useTripData();
-  const { canEdit } = useAuth();
-  const { trip, slug } = useTrip();
+  const { user, canEdit } = useAuth();
+  const { trip, slug, loading: tripsLoading } = useTrip();
   const rates = useRates();
   const editable = canEdit(slug);
   // Participants = users assigned to the trip (no stored field anymore).
@@ -101,11 +101,56 @@ export default function CostsPage() {
     };
 
   // Global draft/confirmed filter — shared with the itinerary and the map.
+  // All four lists are sorted chronologically so left-to-right grids follow trip order!
   const statusFilter = useStatusFilter();
-  const visAccommodations = accommodations.filter((a) => passesStatusFilter(a.plan_status, statusFilter));
-  const visFlights = flights.filter((f) => passesStatusFilter(f.plan_status, statusFilter));
-  const visTransports = transports.filter((t) => passesStatusFilter(t.plan_status, statusFilter));
-  const visActivities = activities.filter((a) => passesStatusFilter(a.plan_status, statusFilter));
+  const visAccommodations = useMemo(
+    () =>
+      accommodations
+        .filter((a) => passesStatusFilter(a.plan_status, statusFilter))
+        .sort(
+          (a, b) =>
+            (a.check_in || "9999").localeCompare(b.check_in || "9999") ||
+            (a.check_out || "9999").localeCompare(b.check_out || "9999") ||
+            a.id - b.id
+        ),
+    [accommodations, statusFilter]
+  );
+  const visFlights = useMemo(
+    () =>
+      flights
+        .filter((f) => passesStatusFilter(f.plan_status, statusFilter))
+        .sort(
+          (a, b) =>
+            (a.flight_date || "9999").localeCompare(b.flight_date || "9999") ||
+            (a.dep_time || "").localeCompare(b.dep_time || "") ||
+            a.id - b.id
+        ),
+    [flights, statusFilter]
+  );
+  const visTransports = useMemo(
+    () =>
+      transports
+        .filter((t) => passesStatusFilter(t.plan_status, statusFilter))
+        .sort(
+          (a, b) =>
+            (a.transport_date || "9999").localeCompare(b.transport_date || "9999") ||
+            a.id - b.id
+        ),
+    [transports, statusFilter]
+  );
+  const visActivities = useMemo(
+    () =>
+      activities
+        .filter((a) => passesStatusFilter(a.plan_status, statusFilter))
+        .sort(
+          (a, b) =>
+            (a.activity_date || "9999").localeCompare(b.activity_date || "9999") ||
+            (a.activity_time || "99:99").localeCompare(b.activity_time || "99:99") ||
+            (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
+            a.id - b.id
+        ),
+    [activities, statusFilter]
+  );
 
   // Desktop (lg+): the four cost kinds render as tabs instead of stacked
   // accordions; phones keep the accordion sections below.
@@ -252,13 +297,34 @@ export default function CostsPage() {
     requestDelete(kind, editing.id, label, true);
   };
 
-  // Deep link from the itinerary page: /costs?edit=<kind>:<id> opens that
-  // item's editor directly. Handled once, then the param is stripped so a
-  // refresh or the back button doesn't reopen the modal.
+  // Deep link from the itinerary page (?edit=<kind>:<id>) or header Quick-Add
+  // menu (?add=<kind> or "open-cost-editor" custom event).
   const editParamDone = useRef(false);
   useEffect(() => {
+    const onQuickAdd = (e: Event) => {
+      const k = (e as CustomEvent).detail?.kind as Kind | undefined;
+      if (k && editable) {
+        setActiveKind(k);
+        openAdd(k);
+      }
+    };
+    window.addEventListener("open-cost-editor", onQuickAdd);
+    return () => window.removeEventListener("open-cost-editor", onQuickAdd);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editable]);
+
+  useEffect(() => {
     if (editParamDone.current || loading || !editable) return;
-    const raw = new URLSearchParams(window.location.search).get("edit");
+    const params = new URLSearchParams(window.location.search);
+    const addRaw = params.get("add") as Kind | null;
+    if (addRaw && ["accommodations", "flights", "transports", "activities"].includes(addRaw)) {
+      editParamDone.current = true;
+      setActiveKind(addRaw);
+      openAdd(addRaw);
+      window.history.replaceState(null, "", window.location.pathname);
+      return;
+    }
+    const raw = params.get("edit");
     if (!raw) return;
     editParamDone.current = true;
     const [k, idStr] = raw.split(":");
@@ -273,12 +339,15 @@ export default function CostsPage() {
       k && Number.isFinite(id)
         ? (lists[k as Kind] ?? []).find((x) => x.id === id)
         : undefined;
-    if (item) openEdit(k as Kind, item);
+    if (item) {
+      setActiveKind(k as Kind);
+      openEdit(k as Kind, item);
+    }
     window.history.replaceState(null, "", window.location.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, editable, accommodations, flights, transports, activities]);
 
-  if (loading)
+  if (loading || (!trip && tripsLoading))
     return (
       /* Page skeleton: heading, summary grid, then two section accordions */
       <div className="flex flex-col gap-6">
@@ -305,6 +374,20 @@ export default function CostsPage() {
       </div>
     );
 
+  if (slug && !trip)
+    return (
+      <Card className="bg-danger/10 p-6">
+        <h1 className="font-display text-2xl">
+          {user ? "Trip unavailable" : "Sign in to view trip costs"}
+        </h1>
+        <p className="mt-1 text-sm text-muted">
+          {user
+            ? `The trip /${slug} doesn't exist or isn't assigned to your account.`
+            : "Trips are private — sign in with your passkey or admin account to view the ledger."}
+        </p>
+      </Card>
+    );
+
   if (error)
     return (
       <Card className="bg-danger/10 p-4">
@@ -314,8 +397,8 @@ export default function CostsPage() {
 
   // The four section bodies, extracted so the mobile accordions and the
   // desktop tabs render the exact same cards from one place.
-  const staysGrid = visAccommodations.map((a, i) => (
-    <Reveal key={a.id} delay={i * 40} className="mb-3 break-inside-avoid">
+  const staysGrid = visAccommodations.map((a) => (
+    <div key={a.id} className="h-full">
       <ItemCard
         title={a.name}
         image={a.image_url}
@@ -350,10 +433,10 @@ export default function CostsPage() {
         onOpen={editable && (() => openEdit("accommodations", a))}
         onSwipeLeft={editable && (() => requestDelete("accommodations", a.id, a.name))}
       />
-    </Reveal>
+    </div>
   ));
-  const flightsGrid = visFlights.map((f, i) => (
-    <Reveal key={f.id} delay={i * 40} className="mb-3 break-inside-avoid">
+  const flightsGrid = visFlights.map((f) => (
+    <div key={f.id} className="h-full">
       <ItemCard
         title={`${f.code} · ${f.airline}`}
         image={f.image_url}
@@ -371,10 +454,10 @@ export default function CostsPage() {
         onOpen={editable && (() => openEdit("flights", f))}
         onSwipeLeft={editable && (() => requestDelete("flights", f.id, f.route || f.airline || f.code || "Flight"))}
       />
-    </Reveal>
+    </div>
   ));
-  const transportsGrid = visTransports.map((t, i) => (
-    <Reveal key={t.id} delay={i * 40} className="mb-3 break-inside-avoid">
+  const transportsGrid = visTransports.map((t) => (
+    <div key={t.id} className="h-full">
       <ItemCard
         title={t.title}
         image={t.image_url}
@@ -392,10 +475,10 @@ export default function CostsPage() {
         onOpen={editable && (() => openEdit("transports", t))}
         onSwipeLeft={editable && (() => requestDelete("transports", t.id, t.title))}
       />
-    </Reveal>
+    </div>
   ));
-  const activitiesGrid = visActivities.map((a, i) => (
-    <Reveal key={a.id} delay={i * 40} className="mb-3 break-inside-avoid">
+  const activitiesGrid = visActivities.map((a) => (
+    <div key={a.id} className="h-full">
       <ItemCard
         title={a.title}
         image={a.image_url}
@@ -427,7 +510,7 @@ export default function CostsPage() {
         onOpen={editable && (() => openEdit("activities", a))}
         onSwipeLeft={editable && (() => requestDelete("activities", a.id, a.title))}
       />
-    </Reveal>
+    </div>
   ));
 
   const kindTabs: {
@@ -521,100 +604,97 @@ export default function CostsPage() {
     />
   );
 
+  const pct = (part: number) =>
+    totals.total > 0 && part > 0 ? `${Math.round((part / totals.total) * 100)}%` : null;
+
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/75 pb-3">
         <div className="flex flex-col gap-0.5">
-          <h1 className="font-display text-3xl font-bold">
-            Costs <span className="text-gradient">in {cur}</span>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent">
+            Group Ledger · {participants} travelers
+          </p>
+          <h1 className="font-display text-3xl sm:text-4xl">
+            Costs &amp; <span className="text-gradient italic">Settle Up ({cur})</span>
           </h1>
-          <p className="text-sm text-muted">
-            All prices in {cur}, for {participants} persons.
-          </p>
         </div>
-        {!editable ? (
-          <span className="glass rounded-lg px-3 py-1 text-xs text-muted">
-            Read-only · sign in as an editor of this trip to edit
-          </span>
-        ) : (
-          <span className="flex items-center gap-2">
-            {/* Desktop: no swipe gestures with a mouse — only the click hint.
-                Touch devices get the full tap/swipe legend. */}
-            <span className="glass hidden rounded-lg px-3 py-1 text-xs text-muted sm:inline">
-              Click a card to edit
-            </span>
-            <span className="glass rounded-lg px-3 py-1 text-xs text-muted sm:hidden">
-              Tap a card to edit · swipe → edit · swipe ← delete
-            </span>
-            {/* Share lives in the site header only — no duplicate trigger here. */}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusFilterChips chipClassName="min-h-9 px-3 py-1.5 text-xs" />
+        </div>
       </div>
 
-      {/* Global status filter (same selection as itinerary & map) */}
-      <div className="flex flex-col gap-1">
-        <StatusFilterChips />
-        {statusFilter !== "all" && (
-          <p className="text-xs text-muted">
-            Totals, per-person split and settlement below reflect{" "}
-            {statusFilter === "draft" ? "draft items" : "confirmed items"} only.
-          </p>
-        )}
-      </div>
-
-      {/* Stacked spend proportion bar — how the total splits across the four
-          cost kinds, one segment each, in the category accent colours. */}
-      {totals.total > 0 && (
-        <Reveal>
-          <div className="flex flex-col gap-1.5">
-            <div
-              className="flex h-3 w-full overflow-hidden rounded-full ring-1 ring-inset ring-foreground/10"
-              role="img"
-              aria-label="Spend split by category"
-            >
-              {(
-                [
-                  ["Stays", totals.acc, "var(--cat-stay)"],
-                  ["Flights", totals.fl, "var(--cat-flight)"],
-                  ["Transports", totals.tr, "var(--cat-drive)"],
-                  ["Activities", totals.act, "var(--cat-activity)"],
-                ] as const
-              ).map(([label, v, color]) =>
-                v > 0 ? (
-                  <span
-                    key={label}
-                    title={`${label}: ${fmt(v)}`}
-                    style={{ width: `${(v / totals.total) * 100}%`, backgroundColor: color }}
-                  />
-                ) : null
-              )}
-            </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-              {(
-                [
-                  ["Stays", totals.acc, "var(--cat-stay)"],
-                  ["Flights", totals.fl, "var(--cat-flight)"],
-                  ["Transports", totals.tr, "var(--cat-drive)"],
-                  ["Activities", totals.act, "var(--cat-activity)"],
-                ] as const
-              ).map(([label, v, color]) => (
-                <span key={label} className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full" style={{ backgroundColor: color }} />
-                  {label} <span className="font-mono tabular-nums">{fmt(v)}</span>
-                </span>
-              ))}
-            </div>
-          </div>
-        </Reveal>
+      {statusFilter !== "all" && (
+        <p className="-mt-2 text-xs text-muted">
+          Totals, per-person split and settlement below reflect{" "}
+          <strong>{statusFilter === "draft" ? "draft items" : "confirmed items"}</strong> only.
+        </p>
       )}
 
-      {/* Summary */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <SummaryCard icon={<Icon name="bed" />} label="Stays" value={fmt(totals.acc)} />
-        <SummaryCard icon={<Icon name="plane" />} label="Flights" value={fmt(totals.fl)} />
-        <SummaryCard icon={<Icon name="car" />} label="Transports" value={fmt(totals.tr)} />
-        <SummaryCard icon={<Icon name="pin" />} label="Activities" value={fmt(totals.act)} />
-        <SummaryCard icon={<Icon name="euro" />} label="TOTAL" value={fmt(totals.total)} highlight perPerson={fmt(totals.total / participants)} />
+      {/* Slim stacked spend proportion bar + unified 5-card KPI grid (no duplicate text legend) */}
+      <div className="flex flex-col gap-3">
+        {totals.total > 0 && (
+          <div
+            className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-secondary ring-1 ring-inset ring-foreground/8"
+            role="img"
+            aria-label="Spend split by category"
+          >
+            {(
+              [
+                ["Stays", totals.acc, "var(--cat-stay)"],
+                ["Flights", totals.fl, "var(--cat-flight)"],
+                ["Transports", totals.tr, "var(--cat-drive)"],
+                ["Activities", totals.act, "var(--cat-activity)"],
+              ] as const
+            ).map(([label, v, color]) =>
+              v > 0 ? (
+                <span
+                  key={label}
+                  title={`${label}: ${fmt(v)}`}
+                  style={{ width: `${(v / totals.total) * 100}%`, backgroundColor: color }}
+                />
+              ) : null
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+          <SummaryCard
+            icon={<Icon name="bed" />}
+            tint="var(--cat-stay)"
+            label="Stays"
+            value={fmt(totals.acc)}
+            share={pct(totals.acc)}
+          />
+          <SummaryCard
+            icon={<Icon name="plane" />}
+            tint="var(--cat-flight)"
+            label="Flights"
+            value={fmt(totals.fl)}
+            share={pct(totals.fl)}
+          />
+          <SummaryCard
+            icon={<Icon name="car" />}
+            tint="var(--cat-drive)"
+            label="Transports"
+            value={fmt(totals.tr)}
+            share={pct(totals.tr)}
+          />
+          <SummaryCard
+            icon={<Icon name="pin" />}
+            tint="var(--cat-activity)"
+            label="Activities"
+            value={fmt(totals.act)}
+            share={pct(totals.act)}
+          />
+          <SummaryCard
+            icon={<Icon name="wallet" />}
+            label={`TOTAL (${cur})`}
+            value={fmt(totals.total)}
+            highlight
+            perPerson={fmt(totals.total / participants)}
+            className="col-span-2 sm:col-span-1"
+          />
+        </div>
       </div>
 
       {/* Per-person split (flights assigned to individual travelers) */}
@@ -815,20 +895,22 @@ export default function CostsPage() {
                 </span>
               </div>
               {t.count === 0 ? (
-                /* Empty tab: illustrated placeholder instead of a blank panel */
                 emptyStateFor(t)
               ) : (
-                /* Masonry: CSS columns keep each card at its natural height */
-                <div className="columns-1 gap-3 md:columns-2 xl:columns-3">{t.grid}</div>
+                /* Chronological left-to-right grid (replaces vertical CSS columns) */
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+                  {t.grid}
+                </div>
               )}
             </Tabs.Panel>
           ))}
         </Tabs>
         </SharedElementTransition>
       ) : (
-        <div className="flex flex-col gap-6">
-      {/* Accommodations */}
+        <div className="flex flex-col gap-4">
+      {/* Accommodations (open by default on mobile so cards are visible immediately) */}
       <Section
+        defaultOpen
         canEdit={editable}
         title="Accommodations"
         color={TIMELINE_STYLE.checkin.color}
@@ -929,97 +1011,133 @@ export default function CostsPage() {
   );
 }
 
-function SummaryCard({ icon, label, value, highlight, hint, perPerson }: {
-  icon: ReactNode; label: string; value: string; highlight?: boolean; hint?: string; perPerson?: string;
+function SummaryCard({
+  icon,
+  tint,
+  label,
+  value,
+  share,
+  highlight,
+  hint,
+  perPerson,
+  className = "",
+}: {
+  icon: ReactNode;
+  tint?: string;
+  label: string;
+  value: string;
+  share?: string | null;
+  highlight?: boolean;
+  hint?: string;
+  perPerson?: string;
+  className?: string;
 }) {
   if (highlight) {
     return (
-      /* M3 tonal ("filled") card — primary-container tint for the hero stat */
-      <div className="card-lift relative overflow-hidden rounded-2xl bg-accent-soft p-3 shadow-surface">
+      <div
+        className={`card-lift relative overflow-hidden rounded-2xl border border-accent/25 bg-accent-soft p-3.5 shadow-2xs ${className}`}
+      >
         <div className="flex h-full flex-col gap-0.5">
-          <span className="text-xs uppercase tracking-wide text-accent/80">{icon} {label}</span>
-          <span className="font-display text-lg font-bold text-accent">{value}</span>
-          {perPerson && <span className="text-xs font-medium text-accent">{perPerson} / person</span>}
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-accent">
+            {icon} {label}
+          </span>
+          <span className="font-mono text-lg font-bold tabular-nums text-accent">{value}</span>
+          {perPerson && (
+            <span className="font-mono text-xs font-medium tabular-nums text-accent/90">
+              {perPerson} / person
+            </span>
+          )}
           {hint && <span className="text-xs text-muted">{hint}</span>}
         </div>
       </div>
     );
   }
   return (
-    <div className="glass card-lift flex flex-col gap-0.5 rounded-2xl p-3">
-      <span className="text-xs uppercase tracking-wide text-muted">{icon} {label}</span>
-      <span className="font-display text-lg font-bold">{value}</span>
+    <div
+      className={`card-lift flex flex-col gap-0.5 rounded-2xl border border-border/75 bg-surface p-3.5 shadow-2xs ${className}`}
+    >
+      <div className="flex items-center justify-between gap-1.5">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+          <span style={tint ? { color: tint } : undefined}>{icon}</span> {label}
+        </span>
+        {share && (
+          <span className="rounded-sm bg-foreground/6 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-muted">
+            {share}
+          </span>
+        )}
+      </div>
+      <span className="font-mono text-lg font-bold tabular-nums text-foreground">{value}</span>
       {perPerson && <span className="text-xs text-muted">{perPerson} / person</span>}
       {hint && <span className="text-xs text-muted">{hint}</span>}
     </div>
   );
 }
 
-/**
- * Collapsible cost group: the title row shows icon, count and the group's
- * total; expanding reveals the cards in a masonry layout (CSS columns, so
- * cards keep their natural, varied heights).
- */
-function Section({ title, icon, count, total, color, onAdd, canEdit, children }: {
+function Section({
+  title,
+  icon,
+  count,
+  total,
+  color,
+  onAdd,
+  canEdit,
+  defaultOpen = false,
+  children,
+}: {
   title: string;
   icon: ReactNode;
   count: number;
   total: string;
-  /** Feature tint (same palette as the timeline bullets) for the header. */
   color?: string;
   onAdd: () => void;
   canEdit?: boolean;
+  defaultOpen?: boolean;
   children: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   return (
-    <section className="glass overflow-hidden rounded-2xl">
-      <div className="flex items-center gap-2 px-4 py-3">
+    <section className="overflow-hidden rounded-2xl border border-border/80 bg-surface shadow-2xs">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-3">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
+          className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
         >
           <span
             aria-hidden
-            className={`flex size-7 shrink-0 items-center justify-center rounded-full text-sm text-muted transition-all duration-300 ${
+            className={`flex size-7 shrink-0 items-center justify-center rounded-full text-xs text-muted transition-all duration-300 ${
               open ? "rotate-180 bg-accent/12 text-accent" : "hover:bg-foreground/8"
             }`}
           >
             <Icon name="chevronDown" />
           </span>
-          {/* Mobile: title + count keep their own full-width line, the total
-              moves to a row underneath. Desktop (sm+): one compact row. */}
-          <span className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2.5">
-            <span className="flex min-w-0 items-center gap-2 sm:flex-1">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="flex flex-wrap items-center gap-2">
               <span
-                className="truncate font-display text-lg font-semibold"
+                className="font-display text-xl leading-tight"
                 style={color ? { color } : undefined}
               >
                 {icon} {title}
               </span>
-              <span className="shrink-0 rounded-sm bg-foreground/8 px-2 py-0.5 text-xs text-muted">
+              <span className="shrink-0 rounded-sm bg-foreground/8 px-2 py-0.5 font-mono text-xs text-muted">
                 {count}
               </span>
             </span>
-            {/* Total: quieter on mobile (smaller, medium weight), full
-                emphasis on desktop. */}
-            <span className="shrink-0 font-display text-sm font-medium text-foreground/90 sm:text-base sm:font-bold sm:text-foreground">
+            <span className="font-mono text-xs font-semibold tabular-nums text-muted sm:text-sm sm:font-bold sm:text-foreground">
               {total}
             </span>
           </span>
         </button>
         {canEdit && (
-          <Button size="sm" variant="secondary" onPress={onAdd}>
+          <Button size="sm" variant="secondary" className="min-h-9 shrink-0" onPress={onAdd}>
             + Add
           </Button>
         )}
       </div>
       <div className={`acc-panel ${open ? "open" : ""}`}>
         <div className="overflow-hidden">
-          {/* Masonry: CSS columns keep each card at its natural height */}
-          <div className="columns-1 gap-3 border-t border-foreground/10 p-3 md:columns-2 xl:columns-3">
+          <div className="grid grid-cols-1 gap-3 border-t border-border/70 p-3 md:grid-cols-2 xl:grid-cols-3">
             {children}
           </div>
         </div>
@@ -1190,7 +1308,7 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
       <div
         {...touchProps}
         style={dx ? { transform: `translateX(${dx}px)` } : undefined}
-        className={`glass card-lift relative flex h-full flex-col overflow-hidden rounded-2xl ${
+        className={`group card-lift relative flex h-full flex-col overflow-hidden rounded-2xl border border-border/80 bg-surface shadow-2xs ${
           onOpen ? "cursor-pointer select-none" : ""
         } ${dx ? "" : "transition-transform duration-200"}`}
       >
@@ -1201,22 +1319,27 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
           width={800}
           height={500}
           sizes="(max-width: 640px) 100vw, 400px"
-          className="max-h-56 w-full shrink-0 object-cover"
+          className="h-44 w-full shrink-0 object-cover"
         />
       ) : (
-        photoSlot && <div className="h-36 w-full shrink-0">{photoSlot}</div>
+        photoSlot && <div className="h-32 w-full shrink-0">{photoSlot}</div>
       )}
       <div className="flex flex-1 flex-col gap-2 p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="font-medium leading-snug">{title}</div>
+            <div className="font-semibold leading-snug text-foreground">{title}</div>
             {subtitle && <div className="mt-0.5 truncate text-xs text-muted">{subtitle}</div>}
           </div>
+          {onOpen && (
+            <span
+              aria-hidden
+              className="flex size-7 shrink-0 items-center justify-center rounded-lg text-xs text-muted/60 transition-colors group-hover:bg-accent/10 group-hover:text-accent"
+            >
+              <Icon name="edit" />
+            </span>
+          )}
         </div>
-        {/* Footer — booking-app pattern: the facts stack as small lines on
-            the left (badge, then date/meta), the price anchors to the right
-            edge, baselines aligned. Works on every width, nothing truncates. */}
-        <div className="mt-auto flex items-end justify-between gap-3 border-t border-foreground/8 pt-2.5">
+        <div className="mt-auto flex items-end justify-between gap-3 border-t border-border/60 pt-2.5">
           <div className="flex min-w-0 flex-col items-start gap-1">
             <span className="flex flex-wrap items-center gap-1.5">
               {badge && (
@@ -1235,8 +1358,8 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
             {meta && <span className="text-sm leading-snug text-muted">{meta}</span>}
           </div>
           <span className="flex shrink-0 flex-col items-end text-right leading-tight">
-            <span className="font-display text-base font-bold">{cost}</span>
-            {perPerson && <span className="text-[11px] text-muted">{perPerson}</span>}
+            <span className="font-mono text-base font-bold tabular-nums text-foreground">{cost}</span>
+            {perPerson && <span className="font-mono text-[11px] tabular-nums text-muted">{perPerson}</span>}
           </span>
         </div>
         {(original || info || paidInfo || updated) && (
@@ -1735,7 +1858,14 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                 </EditorSection>
 
                 {/* ---------- Cost & split — emphasised section ---------- */}
-                <EditorSection title="💰 Cost & split" accent>
+                <EditorSection
+                  title={
+                    <>
+                      <Icon name="wallet" className="mr-1" /> Cost &amp; split
+                    </>
+                  }
+                  accent
+                >
                   {/* Amounts entered here are converted to the trip currency */}
                   <div className="flex flex-wrap items-center gap-2">
                     <Select

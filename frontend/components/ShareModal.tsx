@@ -196,9 +196,10 @@ export function ShareModal({ slug }: { slug: string }) {
         size="sm"
         onPress={() => modalState.open()}
         aria-label="Share this trip"
+        className="min-h-9 min-w-9 px-3"
       >
         {/* Icon-only on the mobile header (saves space); label from sm up. */}
-        <Icon name="compass" className="sm:mr-1.5" />
+        <Icon name="share" className="sm:mr-1.5" />
         <span className="hidden sm:inline">Share</span>
       </Button>
 

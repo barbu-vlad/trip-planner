@@ -19,9 +19,15 @@ import { useMapFocus } from "../lib/mapFocusBus";
 import Reveal from "./Reveal";
 import { Icon, faSvg, type IconName } from "./Icon";
 import { bulletMeta } from "./TimelineBullet";
+import { ChatAssistant } from "./ChatAssistant";
 
-import { AIRPORT } from "@/lib/useRouteLegs";
-import { MAP_TILES, createTripMarkerIcon } from "@/lib/map-theme";
+import { resolveTripAirport } from "@/lib/useRouteLegs";
+import {
+  MAP_TILES,
+  createClusterMarkerIcon,
+  createTripMarkerIcon,
+  isValidCoord,
+} from "@/lib/map-theme";
 import { orderDayItems } from "@/lib/dayRoute";
 import { resolveFlightArcs, type FlightArc } from "@/lib/flightArc";
 
@@ -39,10 +45,16 @@ interface LegInfo {
   end: [number, number];
 }
 
-/** Short "Sun 13 Dec" label for the day filter chips and popovers. */
+/** Short "Thu 13 May" label for desktop chips, and compact "13 May" for narrow mobile headers. */
 const dayLabel = (d: string) =>
   new Date(d + "T00:00:00").toLocaleDateString("en-GB", {
     weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+
+const shortDayLabel = (d: string) =>
+  new Date(d + "T00:00:00").toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
   });
@@ -74,21 +86,20 @@ const navLinks = (leg: LegInfo) => {
   return [
     {
       key: "google",
+      icon: "google" as IconName,
       label: "Google Maps",
       url: `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=driving`,
     },
     {
       key: "apple",
+      icon: "apple" as IconName,
       label: "Apple Maps",
       url: `https://maps.apple.com/?saddr=${origin}&daddr=${dest}&dirflg=d`,
     },
     {
       key: "waze",
+      icon: "waze" as IconName,
       label: "Waze",
-      // Documented Waze deep-link shape (developers.google.com/waze/deeplinks):
-      // search by name (q) + navigate to the point (ll, comma URL-encoded).
-      // The old undocumented `desc` param sent users through a broken
-      // redirect chain onto the live-map directions page.
       url: `https://www.waze.com/ul?q=${to}&ll=${eLat}%2C${eLng}&navigate=yes`,
     },
   ];
@@ -298,6 +309,7 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
       days: Set<string>;
       lat: number;
       lng: number;
+      layerKind: "airport" | "stay" | "activity" | "transport";
       /** Draft/confirmed workflow state of the underlying item. */
       status?: string | null;
       /** Underlying item (for the popup status select) — undefined = airport. */
@@ -305,6 +317,18 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
       id?: number;
     }[]
   >([]);
+  const clusterLayersRef = useRef<L.Marker[]>([]);
+  const [mapZoom, setMapZoom] = useState(6);
+  const [hiddenLayers, setHiddenLayers] = useState<
+    Set<"airport" | "stay" | "activity" | "transport">
+  >(new Set());
+  const toggleLayer = (kind: "airport" | "stay" | "activity" | "transport") =>
+    setHiddenLayers((prev) => {
+      const next = new Set(prev);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
   const [legs, setLegs] = useState<LegInfo[]>([]);
   const [routing, setRouting] = useState(false);
   const [activeLeg, setActiveLeg] = useState<number | null>(null);
@@ -359,20 +383,24 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
       });
       const marker = L.marker([lat, lng], { icon }).addTo(map);
       tempMarkerRef.current = marker;
-      const label = (name || "").trim() || `Point ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      const trimmedName = (name || "").trim();
+      const heading = trimmedName || "Dropped pin";
+      const seedLabel = trimmedName || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
       const popup = L.popup({ closeButton: true, offset: [0, -14], autoPanPadding: [40, 40] })
         .setLatLng([lat, lng])
         .setContent(`
-          <strong>${escapeHtml(label)}</strong>
-          ${name ? "" : `<br>${lat.toFixed(5)}, ${lng.toFixed(5)}`}
-          <div data-nearby style="margin-top:6px;font-size:11px;opacity:.65">
-            Looking for places within ${NEARBY_LABEL}…
+          <div style="min-width:190px">
+            <strong style="font-size:13px">${escapeHtml(heading)}</strong>
+            <div style="font-family:var(--font-mono);font-size:11px;opacity:.72;margin-top:2px">${lat.toFixed(5)}, ${lng.toFixed(5)}</div>
+            <div data-nearby style="margin-top:6px;font-size:11px;opacity:.75">
+              Looking for places within ${NEARBY_LABEL}…
+            </div>
+            ${
+              editable
+                ? `<div style="margin-top:10px"><button type="button" data-add-activity style="display:inline-flex;align-items:center;gap:6px;background:var(--accent);color:var(--accent-foreground);border:none;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer">${faSvg("plus", { size: 11, inline: true })} Add activity here</button></div>`
+                : ""
+            }
           </div>
-          ${
-            editable
-              ? `<div style="margin-top:8px"><button type="button" data-add-activity style="background:#B06000;color:#fff;border:none;border-radius:9999px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer">➕ Add activity here</button></div>`
-              : ""
-          }
         `)
         .addTo(map);
       tempPopupRef.current = popup;
@@ -385,7 +413,7 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
         clearTempPin();
       };
       popup.getElement()?.querySelector("[data-add-activity]")?.addEventListener("click", () => {
-        seed(label, lat, lng);
+        seed(seedLabel, lat, lng);
       });
 
       /* Nearby POIs: top 5 notable OSM points within 200 m, closest first.
@@ -417,13 +445,13 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
           }
           slot.style.opacity = "1";
           slot.innerHTML =
-            `<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.6">Nearby · ${scope}</div>` +
+            `<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.65;margin-top:4px">Nearby · ${scope}</div>` +
             pois
               .map(
                 (p, i) =>
-                  `<button type="button" data-poi="${i}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:4px;padding:5px 8px;border:1px solid rgba(0,0,0,.12);border-radius:10px;background:rgba(0,0,0,.03);cursor:pointer;text-align:left;font-size:12px">
-                     <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.name)} <span style="opacity:.6">· ${escapeHtml(p.type)}</span></span>
-                     <span style="flex-shrink:0;opacity:.65;font-variant-numeric:tabular-nums">${
+                  `<button type="button" data-poi="${i}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:5px;padding:6px 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface-secondary);color:var(--foreground);cursor:pointer;text-align:left;font-size:12px">
+                     <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.name)} <span style="opacity:.65">· ${escapeHtml(p.type)}</span></span>
+                     <span style="flex-shrink:0;opacity:.75;font-variant-numeric:tabular-nums">${
                        p.distKm < 1 ? `${Math.round(p.distKm * 1000)} m` : `${p.distKm.toFixed(1)} km`
                      }</span>
                    </button>`
@@ -652,19 +680,19 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
       .setView([57.0, -5.0], 6);
     mapRef.current = map;
     markerDaysRef.current = [];
-    // Bottom-right so the zoom buttons never sit under the search overlay.
-    L.control.zoom({ position: "bottomright" }).addTo(map);
+    // Top-right so zoom buttons never collide with bottom-right attribution,
+    // bottom-left route HUD, or the Co-Pilot button.
+    L.control.zoom({ position: "topright" }).addTo(map);
+    map.on("zoomend", () => setMapZoom(map.getZoom()));
 
     // Click anywhere on the map (editors only) → temporary pin with the
-    // "Add activity here" button. Leaflet doesn't fire click after a drag,
-    // so panning never drops a pin by accident.
+    // "Add activity here" button.
     map.on("click", (e: L.LeafletMouseEvent) => {
       if (!editableRef.current) return;
+      if (!isValidCoord(e.latlng?.lat, e.latlng?.lng)) return;
       addHereRef.current(e.latlng.lat, e.latlng.lng);
     });
 
-    // CartoDB Voyager (light) / Dark Matter (dark) — swapped live when the
-    // theme flips, so the map always matches the page palette.
     const isDark = () =>
       document.documentElement.classList.contains("dark") ||
       document.documentElement.getAttribute("data-theme") === "dark";
@@ -682,54 +710,58 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
     });
 
     const bounds = L.latLngBounds([]);
+    const tripAirport = resolveTripAirport([
+      ...stays,
+      ...activities,
+      ...transports,
+    ]);
 
-    // Airport pin: the kit's flight marker.
-    const airportIcon = createTripMarkerIcon(L, "flight");
-    // Note: bindPopup() returns the Popup at runtime (the .d.ts wrongly says
-    // `this`), so the marker must be captured before binding.
-    const airportMarker = L.marker([AIRPORT.lat, AIRPORT.lng], { icon: airportIcon }).addTo(map);
-    airportMarker.bindPopup(`<strong>${AIRPORT.name}</strong><br>Departure / return point`);
-    // Undated marker: hidden while a day filter is active.
-    markerDaysRef.current.push({
-      marker: airportMarker,
-      days: new Set(),
-      lat: AIRPORT.lat,
-      lng: AIRPORT.lng,
-      // The airport is a fixed point of the plan — never a draft.
-      status: "confirmed",
-    });
-    bounds.extend([AIRPORT.lat, AIRPORT.lng]);
+    if (tripAirport && isValidCoord(tripAirport.lat, tripAirport.lng)) {
+      const airportIcon = createTripMarkerIcon(L, "flight");
+      const airportMarker = L.marker([tripAirport.lat, tripAirport.lng], {
+        icon: airportIcon,
+      }).addTo(map);
+      airportMarker.bindPopup(
+        `<strong>${escapeHtml(tripAirport.name)}</strong><br>Departure / return point`
+      );
+      markerDaysRef.current.push({
+        marker: airportMarker,
+        days: new Set(),
+        lat: tripAirport.lat,
+        lng: tripAirport.lng,
+        layerKind: "airport",
+        status: "confirmed",
+      });
+      bounds.extend([tripAirport.lat, tripAirport.lng]);
+    }
 
-    // Group stays that share the same coordinates (e.g. first and last night
-    // at the same place) so they render as one marker showing every number
-    // instead of stacking markers on top of each other.
     const stayGroups = new Map<
       string,
       { lat: number; lng: number; indices: number[] }
     >();
     stays.forEach((s, i) => {
-      if (s.lat == null || s.lng == null) return;
-      const key = `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`;
+      if (!isValidCoord(s.lat, s.lng)) return;
+      const la = Number(s.lat);
+      const ln = Number(s.lng);
+      const key = `${la.toFixed(5)},${ln.toFixed(5)}`;
       const g = stayGroups.get(key);
       if (g) g.indices.push(i);
-      else stayGroups.set(key, { lat: s.lat, lng: s.lng, indices: [i] });
+      else stayGroups.set(key, { lat: la, lng: ln, indices: [i] });
     });
 
     for (const g of stayGroups.values()) {
       const numbers = g.indices.map((i) => i + 1);
       const groupStatus = stays[g.indices[0]].plan_status;
-      // Numbered stay pin (first stop number; the popup still lists every
-      // stay sharing the location).
       const icon = createTripMarkerIcon(L, "stay", numbers[0], groupStatus === "draft");
       const popup = g.indices
         .map((i) => {
           const s = stays[i];
           return `
-            <strong>${i + 1}. ${s.name}</strong><br>
-            ${s.location || ""}<br>
+            <strong>${i + 1}. ${escapeHtml(s.name)}</strong><br>
+            ${escapeHtml(s.location || "")}<br>
             ${fmtDate(s.check_in)} → ${fmtDate(s.check_out)}<br>
             ${money(s.cost_ron, cur)} · ${s.nights} night(s)
-            ${s.booking_url ? `<br><a href="${s.booking_url}" target="_blank">Booking site ${faSvg("external", { size: 10, inline: true })}</a>` : ""}
+            ${s.booking_url ? `<br><a href="${escapeHtml(s.booking_url)}" target="_blank">Booking site ${faSvg("external", { size: 10, inline: true })}</a>` : ""}
           `;
         })
         .join("<hr>");
@@ -738,10 +770,6 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
       stayMarker.bindPopup(
         popup + statusSelectHtml("accommodations", firstStay.id, firstStay.plan_status, editableRef.current)
       );
-      // A stay marker belongs to EVERY day of the stay, arrival through
-      // departure day inclusive — not just check-in/check-out: on a middle
-      // night the day's route can still end at this stay (its next waypoint
-      // is the check-out), and the marker must not disappear then.
       const stayDays = new Set<string>();
       for (const i of g.indices) {
         const s = stays[i];
@@ -766,6 +794,7 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
         days: stayDays,
         lat: g.lat,
         lng: g.lng,
+        layerKind: "stay",
         status: groupStatus,
         entity: "accommodations",
         id: firstStay.id,
@@ -775,13 +804,13 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
     }
 
     for (const act of activities) {
-      if (act.lat == null || act.lng == null) continue;
-      // Same bullet icon + tint as the itinerary rail: nature → green
-      // mountain, sight → fuchsia compass, transport → cyan car, else orange pin.
+      if (!isValidCoord(act.lat, act.lng)) continue;
+      const la = Number(act.lat);
+      const ln = Number(act.lng);
       const icon = createTripMarkerIcon(L, "activity", undefined, act.plan_status === "draft");
-      const actMarker = L.marker([act.lat, act.lng], { icon }).addTo(map);
+      const actMarker = L.marker([la, ln], { icon }).addTo(map);
       actMarker.bindPopup(
-        `<strong>${act.title}</strong><br>${act.description || ""}${
+        `<strong>${escapeHtml(act.title)}</strong><br>${escapeHtml(act.description || "")}${
           fmtDate(act.activity_date) !== "—"
             ? "<br>" + fmtDate(act.activity_date)
             : ""
@@ -790,24 +819,25 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
       markerDaysRef.current.push({
         marker: actMarker,
         days: act.activity_date ? new Set([act.activity_date]) : new Set(),
-        lat: act.lat,
-        lng: act.lng,
+        lat: la,
+        lng: ln,
+        layerKind: "activity",
         status: act.plan_status,
         entity: "activities",
         id: act.id,
       });
       wirePopupStatus(actMarker, "activities", act.id);
-      bounds.extend([act.lat, act.lng]);
+      bounds.extend([la, ln]);
     }
 
     for (const t of transports) {
-      if (t.lat == null || t.lng == null) continue;
-      // Same bullet icon + tint as the itinerary rail: taxi/ferry/train/bus
-      // each get their own glyph and colour, cars stay cyan.
+      if (!isValidCoord(t.lat, t.lng)) continue;
+      const la = Number(t.lat);
+      const ln = Number(t.lng);
       const icon = createTripMarkerIcon(L, "drive", undefined, t.plan_status === "draft");
-      const trMarker = L.marker([t.lat, t.lng], { icon }).addTo(map);
+      const trMarker = L.marker([la, ln], { icon }).addTo(map);
       trMarker.bindPopup(
-        `<strong>${t.title}</strong><br>${t.description || ""}${
+        `<strong>${escapeHtml(t.title)}</strong><br>${escapeHtml(t.description || "")}${
           fmtDate(t.transport_date) !== "—"
             ? "<br>" + fmtDate(t.transport_date)
             : ""
@@ -816,17 +846,21 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
       markerDaysRef.current.push({
         marker: trMarker,
         days: t.transport_date ? new Set([t.transport_date]) : new Set(),
-        lat: t.lat,
-        lng: t.lng,
+        lat: la,
+        lng: ln,
+        layerKind: "transport",
         status: t.plan_status,
         entity: "transports",
         id: t.id,
       });
       wirePopupStatus(trMarker, "transports", t.id);
-      bounds.extend([t.lat, t.lng]);
+      bounds.extend([la, ln]);
     }
 
-    if (bounds.isValid()) map.fitBounds(bounds, { padding: [40, 40] });
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [40, 40] });
+      setMapZoom(map.getZoom());
+    }
     return () => themeObserver.disconnect();
   }, [loading, activities, transports, stays]);
 
@@ -849,24 +883,94 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
   //     visible — e.g. the airport, which ends the final day's route but
   //     has no date of its own.
   // (Leaflet has no marker.setVisible — visibility is add/remove from the map.)
+  // Filter & zoom-aware marker clustering: keeps dense regions (Edinburgh,
+  // Isle of Skye) crisp at low zoom using /map-markers/pin-cluster.svg, and
+  // expands smoothly into individual pins on click or zoom >= 11.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    for (const { marker, days, lat, lng, status } of markerDaysRef.current) {
+
+    // Remove previous cluster badges
+    for (const cm of clusterLayersRef.current) cm.remove();
+    clusterLayersRef.current = [];
+
+    const eligible: (typeof markerDaysRef.current)[number][] = [];
+    for (const item of markerDaysRef.current) {
+      const layerVisible = !hiddenLayers.has(item.layerKind);
       let show =
-        passesStatusFilter(status, statusFilter) &&
-        (!dayFilter || days.has(dayFilter));
-      if (!show && dayFilter)
+        layerVisible &&
+        passesStatusFilter(item.status, statusFilter) &&
+        (!dayFilter || item.days.has(dayFilter));
+      if (!show && dayFilter && layerVisible && passesStatusFilter(item.status, statusFilter)) {
         show = visibleLegs.some(
           (l) =>
-            (Math.abs(l.start[0] - lat) < 1e-5 && Math.abs(l.start[1] - lng) < 1e-5) ||
-            (Math.abs(l.end[0] - lat) < 1e-5 && Math.abs(l.end[1] - lng) < 1e-5)
+            (Math.abs(l.start[0] - item.lat) < 1e-5 &&
+              Math.abs(l.start[1] - item.lng) < 1e-5) ||
+            (Math.abs(l.end[0] - item.lat) < 1e-5 &&
+              Math.abs(l.end[1] - item.lng) < 1e-5)
         );
-      const onMap = map.hasLayer(marker);
-      if (show && !onMap) marker.addTo(map);
-      else if (!show && onMap) marker.remove();
+      }
+      if (show) eligible.push(item);
+      else if (map.hasLayer(item.marker)) item.marker.remove();
     }
-  }, [dayFilter, statusFilter, loading, visibleLegs]);
+
+    const shouldCluster = mapZoom <= 10 && !dayFilter && eligible.length >= 6;
+    if (!shouldCluster) {
+      for (const item of eligible) {
+        if (!map.hasLayer(item.marker)) item.marker.addTo(map);
+      }
+      return;
+    }
+
+    // Greedy screen-space clustering (44px radius) — stays/airports anchor clusters cleanly.
+    const groups: {
+      cx: number;
+      cy: number;
+      members: (typeof markerDaysRef.current)[number][];
+    }[] = [];
+
+    for (const item of eligible) {
+      const pt = map.latLngToLayerPoint([item.lat, item.lng]);
+      let best: (typeof groups)[number] | null = null;
+      let bestDist = 44;
+      for (const g of groups) {
+        const d = Math.hypot(pt.x - g.cx, pt.y - g.cy);
+        if (d < bestDist) {
+          bestDist = d;
+          best = g;
+        }
+      }
+      if (best) {
+        const n = best.members.length;
+        best.cx = (best.cx * n + pt.x) / (n + 1);
+        best.cy = (best.cy * n + pt.y) / (n + 1);
+        best.members.push(item);
+      } else {
+        groups.push({ cx: pt.x, cy: pt.y, members: [item] });
+      }
+    }
+
+    for (const g of groups) {
+      if (g.members.length >= 3) {
+        for (const m of g.members) {
+          if (map.hasLayer(m.marker)) m.marker.remove();
+        }
+        const avgLat = g.members.reduce((s, m) => s + m.lat, 0) / g.members.length;
+        const avgLng = g.members.reduce((s, m) => s + m.lng, 0) / g.members.length;
+        const cIcon = createClusterMarkerIcon(L, g.members.length);
+        const cMarker = L.marker([avgLat, avgLng], { icon: cIcon }).addTo(map);
+        cMarker.on("click", () => {
+          const b = L.latLngBounds(g.members.map((m) => [m.lat, m.lng] as [number, number]));
+          map.flyToBounds(b, { padding: [56, 56], maxZoom: 13, duration: 0.65 });
+        });
+        clusterLayersRef.current.push(cMarker);
+      } else {
+        for (const m of g.members) {
+          if (!map.hasLayer(m.marker)) m.marker.addTo(map);
+        }
+      }
+    }
+  }, [dayFilter, statusFilter, hiddenLayers, mapZoom, loading, visibleLegs]);
 
   // Dotted flight arches. Trip-level context like the airport pin: hidden
   // while a day filter is active, and filtered by the flight's own
@@ -903,52 +1007,65 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
       name: string;
       lat: number;
       lng: number;
-      /** ISO date of the event behind this waypoint (null for the airport). */
+      /** Arrival / primary event date behind this waypoint (null for airport). */
       date: string | null;
+      /** Departure date when consecutive check-in/check-out share the same stay coordinate. */
+      departDate?: string | null;
     }
     const wps: WP[] = [];
     const push = (wp: WP) => {
+      if (!isValidCoord(wp.lat, wp.lng)) return;
+      const cleanWp: WP = { ...wp, lat: Number(wp.lat), lng: Number(wp.lng) };
       const last = wps[wps.length - 1];
-      // Skip repeated consecutive locations (OSRM would snap them anyway).
       if (
         last &&
-        Math.abs(last.lat - wp.lat) < 1e-5 &&
-        Math.abs(last.lng - wp.lng) < 1e-5
-      )
+        Math.abs(last.lat - cleanWp.lat) < 1e-5 &&
+        Math.abs(last.lng - cleanWp.lng) < 1e-5
+      ) {
+        if (cleanWp.date) {
+          if (!last.date) last.date = cleanWp.date;
+          last.departDate = cleanWp.date;
+        }
         return;
-      wps.push(wp);
+      }
+      wps.push(cleanWp);
     };
 
-    push({ ...AIRPORT, date: null });
+    const tripAirport = resolveTripAirport([
+      ...stays,
+      ...activities,
+      ...transports,
+    ]);
+    if (tripAirport) push({ ...tripAirport, date: null });
 
     const events: { date: string | null; order: number; isAct: boolean; wp: WP }[] = [];
     for (const s of stays) {
-      if (s.lat == null || s.lng == null) continue;
+      if (!isValidCoord(s.lat, s.lng)) continue;
       if (!statusOk(s.plan_status)) continue;
-      const base = { name: s.name, lat: s.lat, lng: s.lng, date: null as string | null };
+      const base = { name: s.name, lat: Number(s.lat), lng: Number(s.lng), date: null as string | null };
       if (s.check_out)
         events.push({ date: s.check_out, order: 1, isAct: false, wp: { ...base, date: s.check_out } });
       if (s.check_in)
         events.push({ date: s.check_in, order: 3, isAct: false, wp: { ...base, date: s.check_in } });
     }
     for (const act of activities) {
-      if (act.lat == null || act.lng == null) continue;
+      if (!isValidCoord(act.lat, act.lng)) continue;
       if (!statusOk(act.plan_status)) continue;
       events.push({
         date: act.activity_date,
         order: 2,
         isAct: true,
-        wp: { name: act.title, lat: act.lat, lng: act.lng, date: act.activity_date },
+        wp: { name: act.title, lat: Number(act.lat), lng: Number(act.lng), date: act.activity_date },
       });
     }
     for (const t of transports) {
-      if (t.lat == null || t.lng == null) continue;
+      if (!isValidCoord(t.lat, t.lng)) continue;
       if (!statusOk(t.plan_status)) continue;
       events.push({
         date: t.transport_date,
         order: 2,
         isAct: false,
-        wp: { name: t.title, lat: t.lat, lng: t.lng, date: t.transport_date },
+        wp: { name: t.title, lat: Number(t.lat), lng: Number(t.lng), date: t.transport_date },
       });
     }
     events.sort((x, y) => {
@@ -986,8 +1103,8 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
     }
 
     for (const ev of events) push(ev.wp);
-    // Return to the airport at the end of the trip (undated waypoint).
-    push({ ...AIRPORT, date: null });
+    // Return to the airport at the end of the trip (when applicable).
+    if (tripAirport) push({ ...tripAirport, date: null });
 
     if (wps.length < 2) return; // nothing to route between
 
@@ -1068,14 +1185,16 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
             to: names[i + 1],
             km: leg.distance / 1000,
             minutes: leg.duration / 60,
-            // The leg belongs to the day of its departing waypoint; if that
-            // one is undated (e.g. the airport), use the destination's day.
-            day: wps[i]?.date ?? wps[i + 1]?.date ?? null,
+            // Departing from an overnight stay uses departDate (e.g. Day 10 check-out
+            // heading back to the airport), otherwise falls back to arrival/depart dates.
+            day:
+              wps[i]?.departDate ??
+              wps[i]?.date ??
+              wps[i + 1]?.date ??
+              null,
             coords: pts,
-            // The stubbed waypoints are the line's first/last points, so the
-            // navigation links target exactly the marker dots.
-            start: pts[0],
-            end: pts[pts.length - 1],
+            start: pts[0] ?? [wps[i].lat, wps[i].lng],
+            end: pts[pts.length - 1] ?? [wps[i + 1].lat, wps[i + 1].lng],
           };
         });
         setLegs(legInfos);
@@ -1167,7 +1286,9 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
       return;
     }
     setActiveLeg(i);
-    mapEl.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!isDesktop) {
+      mapEl.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
 
     clearHighlight();
     legHighlightRef.current = L.polyline(leg.coords, {
@@ -1204,7 +1325,7 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
     const navHtml = navLinks(leg)
       .map(
         (n) =>
-          `<a href="${n.url}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600;text-decoration:none;white-space:nowrap">${n.label} ${faSvg("external", { size: 10, inline: true })}</a>`
+          `<a href="${n.url}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600;text-decoration:none;white-space:nowrap">${n.label} ${faSvg("external", { size: 10, inline: true })}</a>`
       )
       .join('&emsp;·&emsp;');
     // offset [0, 0]: the popup's arrow tip sits exactly on the anchor point,
@@ -1419,7 +1540,7 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
               </span>
             </button>
             <span
-              className="flex shrink-0 items-center gap-1 self-end sm:self-auto"
+              className="flex shrink-0 items-center gap-1.5 self-end sm:self-auto"
               role="group"
               aria-label={`Navigate ${leg.from} to ${leg.to}`}
             >
@@ -1431,9 +1552,9 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
                   rel="noopener noreferrer"
                   title={`Open this leg in ${n.label}`}
                   aria-label={`Open this leg in ${n.label}`}
-                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg bg-foreground/[0.06] text-xs font-bold text-muted transition-colors hover:bg-foreground/[0.14] hover:text-foreground"
+                  className="flex size-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-xs text-muted transition-colors hover:border-accent/50 hover:text-accent"
                 >
-                  {n.label[0]}
+                  <Icon name={n.icon} />
                 </a>
               ))}
             </span>
@@ -1493,87 +1614,85 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
     );
 
   const chipCls = (active: boolean) =>
-    `inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm whitespace-nowrap transition-all ${
+    `inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all ${
       active
-        ? "bg-accent text-accent-foreground shadow-md shadow-accent/25"
-        : "bg-foreground/[0.05] hover:bg-foreground/[0.1] dark:bg-foreground/[0.08] dark:hover:bg-foreground/[0.14]"
+        ? "bg-accent text-accent-foreground shadow-sm"
+        : "border border-border/70 bg-surface text-foreground/85 hover:border-accent/40 hover:text-foreground"
     }`;
 
-  // Overall driving stats for the cards between the map and the accordions
-  // (they follow the day filter, like the old "Day total" row did).
   const totalKm = visibleLegs.reduce((s, l) => s + l.km, 0);
   const totalMin = visibleLegs.reduce((s, l) => s + l.minutes, 0);
 
-  /* ---------- Embedded (split-screen itinerary pane) render ----------
-     Edge-to-edge map + place search + a compact glass route-summary HUD;
-     everything else (hero, filters, stat cards, leg accordions) belongs to
-     the full map page. */
+  const searchOverlay = (
+    <div className="absolute left-3 right-16 top-3 z-[450] sm:right-auto sm:w-72">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (hits.length) chooseHit(hits[0]);
+        }}
+        className="glass-map-hud flex min-h-10 items-center gap-2 rounded-xl px-3 py-1.5"
+      >
+        <Icon name="search" className="shrink-0 text-xs text-muted" />
+        <input
+          value={searchQ}
+          onChange={(e) => {
+            setSearchQ(e.target.value);
+            setSearchOpen(true);
+          }}
+          onFocus={() => setSearchOpen(true)}
+          placeholder="Search a place…"
+          aria-label="Search places on the map"
+          className="w-full bg-transparent text-sm outline-none placeholder:text-muted"
+        />
+        {searchQ && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              setSearchQ("");
+              setHits([]);
+              setSearchOpen(false);
+            }}
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground/10 text-xs text-muted hover:bg-foreground/20"
+          >
+            ×
+          </button>
+        )}
+      </form>
+      {searchOpen && (searching || hits.length > 0 || searchQ.trim().length >= 3) && (
+        <div className="mt-1.5 overflow-hidden rounded-xl border border-border bg-overlay shadow-xl">
+          {searching && !hits.length && (
+            <div className="px-3 py-2 text-xs text-muted">Searching…</div>
+          )}
+          {!searching && !hits.length && (
+            <div className="px-3 py-2 text-xs text-muted">No places found</div>
+          )}
+          {hits.map((h, i) => (
+            <button
+              key={`${h.lat},${h.lng},${i}`}
+              type="button"
+              onClick={() => chooseHit(h)}
+              className="block w-full cursor-pointer px-3 py-2 text-left transition-colors hover:bg-foreground/6"
+            >
+              <span className="block truncate text-sm font-medium">{h.name}</span>
+              <span className="block truncate text-xs text-muted">{h.detail}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  /* ---------- Embedded (split-screen itinerary pane) render ---------- */
   if (embedded) {
     return (
       <div className="relative h-full w-full overflow-hidden">
         <div ref={mapEl} className="h-full w-full" />
-        <div className="absolute left-3 right-3 top-3 z-[1000] sm:right-auto sm:w-72">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (hits.length) chooseHit(hits[0]);
-            }}
-            className="flex items-center gap-2 rounded-2xl border border-foreground/15 bg-background/95 px-3 py-2 shadow-lg backdrop-blur"
-          >
-            <Icon name="compass" className="shrink-0 text-muted" />
-            <input
-              value={searchQ}
-              onChange={(e) => {
-                setSearchQ(e.target.value);
-                setSearchOpen(true);
-              }}
-              onFocus={() => setSearchOpen(true)}
-              placeholder="Search a place…"
-              aria-label="Search places on the map"
-              className="w-full bg-transparent text-sm outline-none placeholder:text-muted"
-            />
-            {searchQ && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => {
-                  setSearchQ("");
-                  setHits([]);
-                  setSearchOpen(false);
-                }}
-                className="flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-[11px] text-muted hover:bg-foreground/20"
-              >
-                ×
-              </button>
-            )}
-          </form>
-          {searchOpen && (searching || hits.length > 0 || searchQ.trim().length >= 3) && (
-            <div className="mt-2 overflow-hidden rounded-2xl border border-foreground/15 bg-background/95 shadow-lg">
-              {searching && !hits.length && (
-                <div className="px-3 py-2 text-xs text-muted">Searching…</div>
-              )}
-              {!searching && !hits.length && (
-                <div className="px-3 py-2 text-xs text-muted">No places found</div>
-              )}
-              {hits.map((h, i) => (
-                <button
-                  key={`${h.lat},${h.lng},${i}`}
-                  type="button"
-                  onClick={() => chooseHit(h)}
-                  className="block w-full cursor-pointer px-3 py-2 text-left transition-colors hover:bg-foreground/8"
-                >
-                  <span className="block truncate text-sm font-medium">{h.name}</span>
-                  <span className="block truncate text-xs text-muted">{h.detail}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        {/* Glass route summary — total driving for the current filter. */}
+        {searchOverlay}
         {legs.length > 0 && (
-          <div className="glass absolute bottom-3 left-3 right-3 z-[1000] flex items-center gap-2 rounded-2xl px-3 py-2 text-xs sm:right-auto">
-            <Icon name="route" className="shrink-0" />
-            <span className="tabular-nums">
+          <div className="glass-map-hud absolute bottom-3 left-3 z-[450] flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 font-mono text-xs">
+            <Icon name="route" className="shrink-0 text-accent" />
+            <span className="font-semibold tabular-nums">
               {Math.round(totalKm).toLocaleString("en-GB")} km
             </span>
             <span aria-hidden className="opacity-40">•</span>
@@ -1588,7 +1707,7 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
                 <button
                   type="button"
                   onClick={() => setDayFilter(null)}
-                  className="cursor-pointer font-semibold text-accent"
+                  className="cursor-pointer font-sans font-semibold text-accent"
                 >
                   Day {days.indexOf(dayFilter) + 1} — show all
                 </button>
@@ -1600,407 +1719,239 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
     );
   }
 
+  /* ---------- Full Interactive Map Studio (7/5 Split on Desktop) ---------- */
+  const LAYER_FILTERS: {
+    kind: "airport" | "stay" | "activity" | "transport";
+    icon: IconName;
+    label: string;
+  }[] = [
+    { kind: "airport", icon: "plane", label: "Airport" },
+    { kind: "stay", icon: "bed", label: "Stays" },
+    { kind: "activity", icon: "pin", label: "Activities" },
+    { kind: "transport", icon: "car", label: "Transports" },
+  ];
+
   return (
-    <div className="flex flex-col gap-6">
-      {/* ---------- Hero (mirrors the itinerary page) ---------- */}
-      <Reveal>
-        <div className="flex flex-col gap-3">
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-accent">
-            {trip ? tripDateLabel(trip) : "Driving route"}
-          </p>
-          <h1 className="font-display text-4xl font-bold leading-tight sm:text-5xl">
-            Trip <span className="text-gradient">Map</span>
-          </h1>
-          <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
-            <span className="glass inline-flex items-center gap-1.5 rounded-lg px-3 py-1">
-              <Icon name="plane" /> Airport
-            </span>
-            <span className="glass inline-flex items-center gap-1.5 rounded-lg px-3 py-1">
-              <Icon name="bed" /> Stay
-            </span>
-            <span className="glass inline-flex items-center gap-1.5 rounded-lg px-3 py-1">
-              <Icon name="star" /> Activity
-            </span>
-            <span className="glass inline-flex items-center gap-1.5 rounded-lg px-3 py-1">
-              <Icon name="car" /> Transport
-            </span>
-            {routing && (
-              <span className="glass inline-flex items-center gap-1.5 rounded-lg px-3 py-1">
-                Calculating routes…
-              </span>
-            )}
+    <div className="flex flex-col gap-4 lg:h-[calc(100vh-6.25rem)] lg:gap-3 lg:overflow-hidden">
+      {/* ---------- Compact Studio Sub-Header ---------- */}
+      <div className="flex flex-col gap-2.5 border-b border-border/75 pb-3 lg:shrink-0">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent">
+              {trip ? tripDateLabel(trip) : "Driving route"}
+              {routing && <span className="ml-2 font-normal normal-case text-muted">· routing…</span>}
+            </p>
+            <h1 className="font-display text-3xl leading-tight sm:text-4xl lg:text-[2.1rem]">
+              Trip <span className="text-gradient italic">Map &amp; Route</span>
+            </h1>
           </div>
-          <p className="max-w-xl text-sm text-muted">
-            Every stop of the itinerary on one map, with the best driving route
-            between them (OSRM). Pick a day, then tap a segment or a row to
-            highlight it on the map.
-            {editable &&
-              " Search a place or click any point — the popup lists the top 5 nearby places (within 200 m), and any of them can become an activity via the assistant."}
-          </p>
-        </div>
-      </Reveal>
 
-      {/* Day filter: "All days" or a single day — only that day's driving
-          segments are drawn on the map and listed below. On mobile it is a
-          single scrollable line with edge fades; on desktop it wraps. */}
-      {days.length > 0 && (
-        <div className="relative -mx-4 sm:mx-0">
-          <div
-            ref={dayFilterRef}
-            role="group"
-            aria-label="Filter route by day"
-            onScroll={updateDayFades}
-            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 sm:flex-wrap sm:overflow-visible sm:px-0"
-          >
-            <button
-              type="button"
-              onClick={() => setDayFilter(null)}
-              aria-pressed={dayFilter === null}
-              className={chipCls(dayFilter === null)}
-            >
-              All days
-            </button>
-            {days.map((d, i) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setDayFilter(dayFilter === d ? null : d)}
-                aria-pressed={dayFilter === d}
-                className={chipCls(dayFilter === d)}
-              >
-                <span className="font-semibold">Day {i + 1}</span>
-                <span className="text-xs opacity-75">· {dayLabel(d)}</span>
-              </button>
-            ))}
-          </div>
-          <div
-            aria-hidden
-            className={`scroll-fade-left sm:hidden ${dayFadeL ? "opacity-100" : "opacity-0"}`}
-          />
-          <div
-            aria-hidden
-            className={`scroll-fade-right sm:hidden ${dayFadeR ? "opacity-100" : "opacity-0"}`}
-          />
-        </div>
-      )}
-
-      {/* Status filter — global store, same selection as itinerary & costs. */}
-      <StatusFilterChips className="-mt-3" />
-
-      <Reveal>
-        <Card className="overflow-visible p-0">
-          <div className="relative">
-            <div ref={mapEl} className="h-[60vh] min-h-[380px] w-full overflow-hidden rounded-2xl" />
-            {/* Place search (Nominatim/OSM) — picking a result flies there and
-                offers "Add activity here" for trip editors. */}
-            <div className="absolute left-3 right-3 top-3 z-[1000] sm:right-auto sm:w-80">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (hits.length) chooseHit(hits[0]);
-                }}
-                className="flex items-center gap-2 rounded-2xl border border-foreground/15 bg-background/95 px-3 py-2 shadow-lg backdrop-blur"
-              >
-                <Icon name="compass" className="shrink-0 text-muted" />
-                <input
-                  value={searchQ}
-                  onChange={(e) => {
-                    setSearchQ(e.target.value);
-                    setSearchOpen(true);
-                  }}
-                  onFocus={() => setSearchOpen(true)}
-                  placeholder="Search a place…"
-                  aria-label="Search places on the map"
-                  className="w-full bg-transparent text-sm outline-none placeholder:text-muted"
-                />
-                {searchQ && (
+          {/* Interactive Layer Toggles + Global Status Filter */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div role="group" aria-label="Toggle map pin layers" className="flex flex-wrap items-center gap-1.5">
+              {LAYER_FILTERS.map((lf) => {
+                const active = !hiddenLayers.has(lf.kind);
+                return (
                   <button
+                    key={lf.kind}
                     type="button"
-                    aria-label="Clear search"
-                    onClick={() => {
-                      setSearchQ("");
-                      setHits([]);
-                      setSearchOpen(false);
-                    }}
-                    className="flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-[11px] text-muted hover:bg-foreground/20"
+                    aria-pressed={active}
+                    onClick={() => toggleLayer(lf.kind)}
+                    className={chipCls(active)}
                   >
-                    ×
+                    <Icon name={lf.icon} /> {lf.label}
                   </button>
-                )}
-              </form>
-              {searchOpen && (searching || hits.length > 0 || searchQ.trim().length >= 3) && (
-                <div className="mt-2 overflow-hidden rounded-2xl border border-foreground/15 bg-background/95 shadow-lg">
-                  {searching && !hits.length && (
-                    <div className="px-3 py-2 text-xs text-muted">Searching…</div>
-                  )}
-                  {!searching && !hits.length && (
-                    <div className="px-3 py-2 text-xs text-muted">No places found</div>
-                  )}
-                  {hits.map((h, i) => (
-                    <button
-                      key={`${h.lat},${h.lng},${i}`}
-                      type="button"
-                      onClick={() => chooseHit(h)}
-                      className="block w-full cursor-pointer px-3 py-2 text-left transition-colors hover:bg-foreground/8"
-                    >
-                      <span className="block truncate text-sm font-medium">{h.name}</span>
-                      <span className="block truncate text-xs text-muted">{h.detail}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
+                );
+              })}
             </div>
+            <span aria-hidden className="hidden h-5 w-px bg-border sm:block" />
+            <StatusFilterChips chipClassName="min-h-9 px-3 py-1.5 text-xs" />
           </div>
-        </Card>
-      </Reveal>
-      {editable && (
-        <p className="text-xs text-muted">
-          Tip: click any point on the map — or search a place — to see the top
-          5 nearby spots (within 200 m) and add one as an activity with the
-          assistant (photos and details go in the chat).
-        </p>
-      )}
-
-      {/* ---------- Overall driving stats (map ↔ accordions) ---------- */}
-      {legs.length > 0 && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-          {(
-            [
-              {
-                icon: "route",
-                value: `${totalKm.toFixed(0)} km`,
-                label: dayFilter ? "Day distance" : "Total distance",
-              },
-              {
-                icon: "stopwatch",
-                value: formatDuration(totalMin),
-                label: dayFilter ? "Day driving" : "Total driving",
-              },
-              {
-                icon: "signsPost",
-                value: String(visibleLegs.length),
-                label: dayFilter ? "Legs this day" : "Legs",
-              },
-              {
-                icon: "calendar",
-                value: String(legGroups.length),
-                label: dayFilter ? "Day" : "Days covered",
-              },
-            ] as const
-          ).map((s, i) => (
-            <Reveal key={s.label} delay={i * 70}>
-              <div className="stat-card group flex items-center gap-3 rounded-3xl p-4 sm:gap-3.5 sm:p-5">
-                <span className="relative flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent/12 text-lg ring-1 ring-inset ring-accent/15 transition-transform duration-300 group-hover:-rotate-3 group-hover:scale-110 sm:size-12 sm:text-xl">
-                  <Icon name={s.icon} />
-                </span>
-                <span className="relative flex flex-col leading-tight">
-                  <span className="font-display text-xl font-bold tracking-tight sm:text-2xl">
-                    {s.value}
-                  </span>
-                  <span className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-                    {s.label}
-                  </span>
-                </span>
-              </div>
-            </Reveal>
-          ))}
         </div>
-      )}
 
-      {legs.length > 0 && (
-        <Reveal>
-        <Card className="p-4">
-          <h2 className="mb-2 text-lg font-semibold">
-            Driving route — grouped by day (OSRM)
-          </h2>
-          <p className="mb-2 text-xs text-muted">
-            Waypoints follow the itinerary day by day: airport → check-outs →
-            activities → check-ins → airport.
-          </p>
-          <p className="mb-2 text-xs text-muted">
-            {isDesktop
-              ? "Pick a day tab to list its legs — tap a leg to highlight it on the map (green); the G / A / W buttons open it in Google Maps, Apple Maps or Waze."
-              : "Tap a leg to highlight it on the map (green) and see its details — the G / A / W buttons open it for navigation in Google Maps, Apple Maps or Waze. Only one day is expanded at a time."}
-            {dayFilter && " Showing only the selected day — pick “All days” to see the full route."}
-          </p>
-          {isDesktop ? (
-            <SharedElementTransition>
-            <Tabs
-              selectedKey={openDay ?? legGroups[0]?.[0] ?? "undated"}
-              onSelectionChange={(key) =>
-                setOpenDay(String(key) === "undated" ? null : String(key))
-              }
+        {/* Day Filter Strip (All 10 days!) */}
+        {days.length > 0 && (
+          <div className="relative -mx-4 sm:mx-0">
+            <div
+              ref={dayFilterRef}
+              role="group"
+              aria-label="Filter route by day"
+              onScroll={updateDayFades}
+              className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 sm:px-0"
             >
-              <Tabs.ListContainer className="overflow-x-auto">
-                <Tabs.List>
+              <button
+                type="button"
+                onClick={() => setDayFilter(null)}
+                aria-pressed={dayFilter === null}
+                className={chipCls(dayFilter === null)}
+              >
+                All days ({days.length})
+              </button>
+              {days.map((d, i) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setDayFilter(dayFilter === d ? null : d)}
+                  aria-pressed={dayFilter === d}
+                  className={chipCls(dayFilter === d)}
+                >
+                  <span className="font-semibold">Day {i + 1}</span>
+                  <span className="opacity-80">· {shortDayLabel(d)}</span>
+                </button>
+              ))}
+            </div>
+            <div
+              aria-hidden
+              className={`scroll-fade-left sm:hidden ${dayFadeL ? "opacity-100" : "opacity-0"}`}
+            />
+            <div
+              aria-hidden
+              className={`scroll-fade-right sm:hidden ${dayFadeR ? "opacity-100" : "opacity-0"}`}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* ---------- 7 / 5 Split-Screen Map & Route Studio ---------- */}
+      <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:gap-5">
+        {/* Left 7 cols: Interactive Map */}
+        <div className="flex flex-col gap-2 lg:col-span-7 lg:h-full lg:min-h-0">
+          <div className="relative h-[54vh] min-h-[360px] w-full overflow-hidden rounded-2xl border border-border/80 shadow-sm lg:h-full lg:min-h-0 lg:flex-1">
+            <div ref={mapEl} className="h-full w-full" />
+            {searchOverlay}
+          </div>
+          {editable && (
+            <p className="text-xs text-muted lg:shrink-0">
+              Tip: click any point on the map or search a place to browse nearby spots within 200 m and add an activity with Co-Pilot.
+            </p>
+          )}
+        </div>
+
+        {/* Right 5 cols: Telemetry Strip + Day-by-Day OSRM Route Panel */}
+        <div className="flex flex-col gap-3 lg:col-span-5 lg:h-full lg:min-h-0">
+          {legs.length > 0 && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 lg:shrink-0 xl:grid-cols-4">
+              {(
+                [
+                  {
+                    icon: "route" as IconName,
+                    value: `${Math.round(totalKm).toLocaleString("en-GB")} km`,
+                    label: dayFilter ? "Day distance" : "Distance",
+                  },
+                  {
+                    icon: "stopwatch" as IconName,
+                    value: formatDuration(totalMin),
+                    label: dayFilter ? "Day drive" : "Drive time",
+                  },
+                  {
+                    icon: "signsPost" as IconName,
+                    value: String(visibleLegs.length),
+                    label: "Legs",
+                  },
+                  {
+                    icon: "calendar" as IconName,
+                    value: String(legGroups.length),
+                    label: dayFilter ? "Day" : "Days",
+                  },
+                ] as const
+              ).map((s) => (
+                <div
+                  key={s.label}
+                  className="flex items-center gap-2.5 rounded-xl border border-border/75 bg-surface px-3 py-2 shadow-2xs"
+                >
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent/12 text-xs text-accent">
+                    <Icon name={s.icon} />
+                  </span>
+                  <span className="flex min-w-0 flex-col leading-tight">
+                    <span className="truncate font-mono text-sm font-bold tabular-nums text-foreground">
+                      {s.value}
+                    </span>
+                    <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted">
+                      {s.label}
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {legs.length > 0 && (
+            <Card className="flex flex-col gap-2.5 border border-border/75 p-3.5 lg:min-h-0 lg:flex-1 lg:overflow-hidden">
+              <div className="flex items-baseline justify-between gap-2 lg:shrink-0">
+                <h2 className="font-display text-xl text-foreground">
+                  Driving legs by day
+                </h2>
+                <span className="font-mono text-[11px] text-muted">OSRM</span>
+              </div>
+              <p className="text-xs text-muted lg:shrink-0">
+                Tap any driving leg to frame and highlight it on the map, or launch turn-by-turn directions in Google Maps, Apple Maps or Waze.
+              </p>
+
+              <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-1">
+                <ul aria-label="Route legs by day" className="flex flex-col gap-2">
                   {legGroups.map(([day, groupLegs]) => {
-                    const id = day ?? "undated";
-                    // The selected day tab gets a rounded capsule derived
-                    // from the primary (accent) colour.
-                    const selected =
-                      id === (openDay ?? legGroups[0]?.[0] ?? "undated");
+                    const open = dayFilter ? true : openDay === day;
+                    const dayKm = groupLegs.reduce((s, l) => s + l.km, 0);
+                    const dayMin = groupLegs.reduce((s, l) => s + l.minutes, 0);
                     return (
-                      <Tabs.Tab
-                        key={id}
-                        id={id}
-                        className="whitespace-nowrap"
-                        style={
-                          selected
-                            ? {
-                                backgroundColor:
-                                  "color-mix(in oklab, var(--accent) 16%, transparent)",
-                                color: "var(--accent)",
-                                borderRadius: "0.75rem",
-                                boxShadow:
-                                  "inset 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent)",
-                              }
-                            : undefined
-                        }
+                      <li
+                        key={day ?? "undated"}
+                        className="tl-card group overflow-hidden rounded-xl"
                       >
-                        {day ? (
-                          <>
-                            Day {days.indexOf(day) + 1}
-                            <span
-                              className={
-                                selected ? "font-normal opacity-75" : "font-normal text-muted"
-                              }
-                            >
-                              {" "}
-                              · {dayLabel(day)}
-                            </span>
-                          </>
-                        ) : (
-                          "Undated stops"
-                        )}
-                        <span
-                          className={`ml-2 rounded-sm px-2 py-0.5 text-xs ${
-                            selected ? "opacity-80" : "bg-foreground/8 text-muted"
-                          }`}
-                          style={
-                            selected
-                              ? { backgroundColor: "color-mix(in oklab, var(--accent) 14%, transparent)" }
-                              : undefined
-                          }
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          onClick={() => setOpenDay(open ? null : day)}
+                          className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left"
                         >
-                          {groupLegs.length}
-                        </span>
-                      </Tabs.Tab>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              aria-hidden
+                              className={`flex size-7 shrink-0 items-center justify-center rounded-full text-xs transition-all duration-300 ${
+                                open
+                                  ? "rotate-180 bg-accent/12 text-accent"
+                                  : "text-muted group-hover:bg-foreground/8"
+                              }`}
+                            >
+                              <Icon name="chevronDown" />
+                            </span>
+                            <span className="text-sm font-semibold text-foreground">
+                              {day ? (
+                                <>
+                                  Day {days.indexOf(day) + 1}
+                                  <span className="font-normal text-muted">
+                                    {" "}
+                                    · {shortDayLabel(day)}
+                                  </span>
+                                </>
+                              ) : (
+                                "Undated stops"
+                              )}
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums text-muted">
+                            <span>{groupLegs.length} legs</span>
+                            <span className="font-semibold text-foreground">
+                              {dayKm.toFixed(0)} km
+                            </span>
+                            <span>{formatDuration(dayMin)}</span>
+                          </span>
+                        </button>
+                        <div className={`acc-panel${open ? " open" : ""}`}>
+                          {renderDayLegs(groupLegs, true)}
+                        </div>
+                      </li>
                     );
                   })}
-                  <Tabs.Indicator />
-                </Tabs.List>
-              </Tabs.ListContainer>
-              {legGroups.map(([day, groupLegs]) => (
-                <Tabs.Panel
-                  key={day ?? "undated"}
-                  id={day ?? "undated"}
-                  className="mt-3"
-                >
-                  <div className="tl-card overflow-hidden rounded-2xl">
-                    {renderDayLegs(groupLegs, false)}
-                  </div>
-                </Tabs.Panel>
-              ))}
-            </Tabs>
-            </SharedElementTransition>
-          ) : (
-          <ul aria-label="Route legs by day" className="flex flex-col gap-2">
-            {legGroups.map(([day, groupLegs]) => {
-              const open = openDay === day;
-              const totalKm = groupLegs.reduce((s, l) => s + l.km, 0);
-              const totalMin = groupLegs.reduce((s, l) => s + l.minutes, 0);
-              return (
-                <li
-                  key={day ?? "undated"}
-                  // `.tl-card` (globals.css): the same shadow-first surface
-                  // as the itinerary timeline cards — hairline inner highlight
-                  // and ambient shadows at rest, lift + accent halo + sheen
-                  // sweep on hover. No hard border.
-                  className="tl-card group overflow-hidden rounded-2xl"
-                >
-                  <button
-                    type="button"
-                    aria-expanded={open}
-                    onClick={() => setOpenDay(open ? null : day)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-3 text-left"
-                  >
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      {/* Chevron in the itinerary's style: a circle that
-                          rotates and turns accent-coloured when open. An
-                          inline SVG instead of the ▾ glyph — the glyph's
-                          font metrics sit off-axis in the circle, which made
-                          the row look vertically misaligned. */}
-                      <span
-                        aria-hidden
-                        className={`flex size-7 shrink-0 items-center justify-center rounded-full transition-all duration-300 ${
-                          open
-                            ? "rotate-180 bg-accent/12 text-accent"
-                            : "text-muted group-hover:bg-foreground/8"
-                        }`}
-                      >
-                        <svg
-                          width="12"
-                          height="12"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <path d="m6 9 6 6 6-6" />
-                        </svg>
-                      </span>
-                      <span className="truncate text-sm font-semibold text-foreground">
-                        {day ? (
-                          <>
-                            Day {days.indexOf(day) + 1}
-                            <span className="font-normal text-muted">
-                              {" "}
-                              · {dayLabel(day)}
-                            </span>
-                          </>
-                        ) : (
-                          "Undated stops"
-                        )}
-                      </span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2.5 text-xs text-muted">
-                      <span>
-                        {groupLegs.length} leg{groupLegs.length === 1 ? "" : "s"}
-                      </span>
-                      <span className="font-semibold text-foreground">
-                        {totalKm.toFixed(0)} km
-                      </span>
-                      <span>{formatDuration(totalMin)}</span>
-                    </span>
-                  </button>
-                  {/* Same collapse animation as the itinerary timeline:
-                      grid rows 0fr→1fr eases the height; CSS handles the
-                      visibility flip so collapsed legs stay out of the
-                      accessibility tree and tab order. */}
-                  <div className={`acc-panel${open ? " open" : ""}`}>
-                    {renderDayLegs(groupLegs, true)}
-                    </div>
-                </li>
-              );
-            })}
-          </ul>
+                </ul>
+              </div>
+            </Card>
           )}
-          <p className="mt-2 text-xs text-muted">
-            Map data © OpenStreetMap contributors · routing by OSRM (free).{" "}
-            <a
-              href="https://www.openstreetmap.org/copyright"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-accent underline"
-            >
-              License
-            </a>
-          </p>
-        </Card>
-        </Reveal>
-      )}
+        </div>
+      </div>
+
+      {/* Mount Co-Pilot on /map too so "Add activity here" opens it immediately! */}
+      <ChatAssistant onChanged={refresh} />
     </div>
   );
 }

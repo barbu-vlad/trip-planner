@@ -32,7 +32,7 @@ export const TIMELINE_STYLE: Record<TimelineKind, { icon: IconName; color: strin
   checkin: { icon: "bed", color: "#2563EB" },
   activity: { icon: "pin", color: "#EA580C" },
   transport: { icon: "car", color: "#0891B2" },
-  day: { icon: "calendar", color: "#64748B" },
+  day: { icon: "calendar", color: "#0F766E" },
 };
 
 /** Tinted label style for category chips (soft background + coloured text and

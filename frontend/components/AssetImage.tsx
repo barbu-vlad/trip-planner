@@ -23,7 +23,7 @@ interface AssetImageProps {
  *  legacy data URLs are rendered as plain <img> (already-optimized CDNs, or
  *  too small to matter) so we don't need remote-pattern config for them. */
 function isOptimizable(src: string): boolean {
-  return src.startsWith("/uploads/");
+  return src.startsWith("/uploads/") || (src.startsWith("/covers/") && !src.endsWith(".svg"));
 }
 
 /**

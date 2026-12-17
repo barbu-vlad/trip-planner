@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Card, Chip, Spinner } from "@heroui/react";
 import { Skeleton } from "@/components/Skeleton";
@@ -8,18 +8,35 @@ import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
 import type { AuditEntry } from "@/lib/types";
 import { Icon } from "@/components/Icon";
-import Reveal from "@/components/Reveal";
 
-const ACTION_STYLES: Record<string, { label: string; color: "success" | "warning" | "danger" | "accent" | "default" }> = {
-  create: { label: "created", color: "success" },
-  update: { label: "updated", color: "accent" },
-  delete: { label: "deleted", color: "danger" },
-  login: { label: "signed in", color: "default" },
-  signup: { label: "signed up", color: "warning" },
-  approve: { label: "activated", color: "success" },
-  disable: { label: "disabled", color: "danger" },
-  assign: { label: "assigned", color: "accent" },
+const ACTION_STYLES: Record<
+  string,
+  {
+    label: string;
+    color: "success" | "warning" | "danger" | "accent" | "default";
+    bucket: "content" | "auth" | "accounts";
+  }
+> = {
+  create: { label: "created", color: "success", bucket: "content" },
+  update: { label: "updated", color: "accent", bucket: "content" },
+  delete: { label: "deleted", color: "danger", bucket: "content" },
+  login: { label: "signed in", color: "default", bucket: "auth" },
+  login_failed: { label: "failed login", color: "danger", bucket: "auth" },
+  signup: { label: "signed up", color: "warning", bucket: "accounts" },
+  approve: { label: "activated", color: "success", bucket: "accounts" },
+  disable: { label: "disabled", color: "danger", bucket: "accounts" },
+  assign: { label: "assigned", color: "accent", bucket: "accounts" },
+  profile_update: { label: "profile", color: "accent", bucket: "accounts" },
 };
+
+type FilterBucket = "all" | "content" | "auth" | "accounts";
+
+const FILTER_OPTIONS: { key: FilterBucket; label: string }[] = [
+  { key: "all", label: "All activity" },
+  { key: "content", label: "Trip edits" },
+  { key: "accounts", label: "Accounts & roles" },
+  { key: "auth", label: "Sign-ins" },
+];
 
 const fmtWhen = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", {
@@ -29,15 +46,13 @@ const fmtWhen = (iso: string) =>
     minute: "2-digit",
   });
 
-/**
- * Admin-only audit trail: every recorded action, grouped by username into
- * accordions (collapsed by default), newest group/activity first.
- */
 export default function AuditPage() {
   const { ready, isAdmin, user } = useAuth();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [bucket, setBucket] = useState<FilterBucket>("all");
 
   const load = useCallback(async () => {
     try {
@@ -54,10 +69,31 @@ export default function AuditPage() {
     if (isAdmin && ready) load();
   }, [isAdmin, ready, load]);
 
-  // Group by username, newest entry first within and across groups.
+  const filteredEntries = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return entries.filter((e) => {
+      if (bucket !== "all") {
+        const b = ACTION_STYLES[e.action]?.bucket ?? "content";
+        if (b !== bucket) return false;
+      }
+      if (!q) return true;
+      const hay = [
+        e.username,
+        e.action,
+        e.entity,
+        e.entity_id,
+        e.summary,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [entries, bucket, query]);
+
   const groups = useMemo(() => {
     const map = new Map<string, AuditEntry[]>();
-    for (const e of entries) {
+    for (const e of filteredEntries) {
       const key = e.username || "system";
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(e);
@@ -66,7 +102,7 @@ export default function AuditPage() {
       (a, b) =>
         new Date(b[1][0].created_at).getTime() - new Date(a[1][0].created_at).getTime()
     );
-  }, [entries]);
+  }, [filteredEntries]);
 
   if (!ready)
     return (
@@ -78,7 +114,7 @@ export default function AuditPage() {
   if (!isAdmin)
     return (
       <Card className="bg-danger/10 p-6">
-        <h1 className="font-display text-xl font-bold">Admin access required</h1>
+        <h1 className="font-display text-2xl">Admin access required</h1>
         <p className="mt-1 text-sm text-muted">
           {user
             ? `Signed in as ${user.fullName}, but the audit log is for admins only.`
@@ -92,13 +128,12 @@ export default function AuditPage() {
 
   if (loading)
     return (
-      /* Page skeleton: heading then the log list */
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
           <Skeleton className="h-8 w-40 rounded-xl" />
           <Skeleton className="h-3.5 w-56" />
         </div>
-        <div className="glass flex flex-col gap-3.5 rounded-2xl p-4">
+        <div className="flex flex-col gap-3.5 rounded-2xl border border-border bg-surface p-4">
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="flex items-center gap-2">
               <Skeleton className="h-5 w-20 rounded-full" />
@@ -111,15 +146,65 @@ export default function AuditPage() {
     );
 
   return (
-    <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="font-display text-3xl font-bold">
-          Audit <span className="text-gradient">log</span>
-        </h1>
-        <p className="mt-1 text-sm text-muted">
-          Who did what on the site, grouped by account and ordered by time.
-          Tap an account to expand its history.
-        </p>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-3 border-b border-border/75 pb-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent">
+            Security &amp; Activity Trail
+          </p>
+          <h1 className="font-display text-3xl sm:text-4xl">
+            Audit <span className="text-gradient italic">Log</span>
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            {filteredEntries.length} recorded {filteredEntries.length === 1 ? "event" : "events"} across{" "}
+            {groups.length} {groups.length === 1 ? "account" : "accounts"}.
+          </p>
+        </div>
+
+        {/* Search + Filter Controls */}
+        <div className="flex flex-col gap-2 sm:items-end">
+          <div className="flex min-h-9.5 w-full items-center gap-2 rounded-xl border border-border bg-surface px-3 py-1.5 sm:w-68">
+            <Icon name="search" className="shrink-0 text-xs text-muted" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search user, entity or action…"
+              aria-label="Search audit log"
+              className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setQuery("")}
+                className="text-xs text-muted hover:text-foreground"
+              >
+                ×
+              </button>
+            )}
+          </div>
+          <div role="group" aria-label="Filter by event category" className="flex flex-wrap gap-1.5">
+            {FILTER_OPTIONS.map((f) => {
+              const active = bucket === f.key;
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setBucket(f.key)}
+                  className={`min-h-8.5 cursor-pointer rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? "bg-accent text-accent-foreground shadow-2xs"
+                      : "border border-border/75 bg-surface text-muted hover:text-foreground"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {error && (
@@ -129,77 +214,72 @@ export default function AuditPage() {
       )}
 
       {groups.length === 0 && !error && (
-        <div className="glass flex flex-col items-center gap-3 rounded-2xl p-10 text-center">
+        <div className="flex flex-col items-center gap-3 rounded-2xl border border-border bg-surface p-10 text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/illustrations/empty-audit.svg"
             alt=""
             className="h-28 w-auto opacity-90"
           />
-          <p className="font-semibold">Nothing recorded yet</p>
+          <p className="font-display text-xl">
+            {entries.length === 0 ? "Nothing recorded yet" : "No matching audit events"}
+          </p>
           <p className="max-w-sm text-sm text-muted">
-            Every sign-in, edit and deletion lands here as it happens — check
-            back after some activity.
+            {entries.length === 0
+              ? "Every sign-in, edit and deletion lands here as it happens."
+              : "Try clearing the search query or switching back to All activity."}
           </p>
         </div>
       )}
 
       {groups.map(([username, list], gi) => (
-        <Reveal key={username} delay={gi * 60}>
-          <UserAccordion username={username} entries={list} />
-        </Reveal>
+        <UserAccordion
+          key={username}
+          username={username}
+          entries={list}
+          defaultOpen={gi === 0}
+        />
       ))}
     </div>
   );
 }
 
-/**
- * One collapsible accordion per user, collapsed by default. The expanded
- * list is capped at 400px and scrolls; fade shadows appear at whichever
- * edges have more content.
- */
-function UserAccordion({ username, entries }: { username: string; entries: AuditEntry[] }) {
-  const [open, setOpen] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [scrolledDown, setScrolledDown] = useState(false);
-  const [scrollable, setScrollable] = useState(false);
-  const [atBottom, setAtBottom] = useState(true);
-
-  // Track scroll position to toggle the fade shadows (and whether the list
-  // overflows 400px at all).
-  const updateShadows = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const overflows = el.scrollHeight > el.clientHeight + 4;
-    setScrollable(overflows);
-    setScrolledDown(overflows && el.scrollTop > 4);
-    setAtBottom(!overflows || el.scrollTop + el.clientHeight >= el.scrollHeight - 4);
-  }, []);
-
-  useEffect(() => {
-    if (open) updateShadows();
-  }, [open, entries, updateShadows]);
+function UserAccordion({
+  username,
+  entries,
+  defaultOpen = false,
+}: {
+  username: string;
+  entries: AuditEntry[];
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
 
   return (
-    <section className="glass overflow-hidden rounded-2xl">
+    <section className="overflow-hidden rounded-2xl border border-border/80 bg-surface shadow-2xs">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left"
+        className="flex min-h-13 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50"
       >
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent/12 font-mono text-xs font-bold text-accent">
+          {username.slice(0, 1).toUpperCase()}
+        </span>
         <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="truncate font-display text-lg font-bold">@{username}</span>
+          <span className="truncate font-mono text-sm font-bold text-foreground">
+            @{username}
+          </span>
           <Chip size="sm" variant="soft">
             {entries.length}
           </Chip>
         </span>
-        <span className="shrink-0 text-xs text-muted">
-          last {fmtWhen(entries[0].created_at)}
+        <span className="shrink-0 font-mono text-xs text-muted">
+          latest {fmtWhen(entries[0].created_at)}
         </span>
         <span
           aria-hidden
-          className={`flex size-7 shrink-0 items-center justify-center rounded-full text-sm text-muted transition-all duration-300 ${
+          className={`flex size-7 shrink-0 items-center justify-center rounded-full text-xs text-muted transition-all duration-300 ${
             open ? "rotate-180 bg-accent/12 text-accent" : "hover:bg-foreground/8"
           }`}
         >
@@ -207,58 +287,59 @@ function UserAccordion({ username, entries }: { username: string; entries: Audit
         </span>
       </button>
 
-      {/* Smooth height animation: grid row eases between 0fr and 1fr */}
       <div className={`acc-panel ${open ? "open" : ""}`}>
         <div className="overflow-hidden">
-          <div className="relative border-t border-foreground/10">
-            <div
-              ref={scrollRef}
-              onScroll={updateShadows}
-              className="max-h-[400px] overflow-y-auto px-4"
-            >
-              <ul className="flex flex-col divide-y divide-foreground/6">
-                {entries.map((e) => {
-                  const style = ACTION_STYLES[e.action] ?? {
-                    label: e.action,
-                    color: "default" as const,
-                  };
-                  return (
-                    <li
-                      key={e.id}
-                      className="flex flex-wrap items-center gap-2 py-2 text-sm"
-                    >
-                      <Chip size="sm" color={style.color} variant="soft">
-                        {style.label}
-                      </Chip>
-                      <span className="min-w-0 flex-1 text-foreground/90">
-                        {e.summary || `${e.action} ${e.entity ?? ""}`}
+          <div className="border-t border-border/75 px-4">
+            <ul className="flex flex-col divide-y divide-border/60">
+              {entries.map((e) => {
+                const style = ACTION_STYLES[e.action] ?? {
+                  label: e.action,
+                  color: "default" as const,
+                };
+                return (
+                  <li
+                    key={e.id}
+                    className="flex flex-col gap-1.5 py-3 text-sm sm:flex-row sm:items-center sm:gap-3"
+                  >
+                    {/* Top row on mobile (left badges on desktop) */}
+                    <div className="flex items-center justify-between gap-2 sm:shrink-0">
+                      <div className="flex items-center gap-2">
+                        <Chip size="sm" color={style.color} variant="soft">
+                          {style.label}
+                        </Chip>
+                        {e.entity && (
+                          <code className="rounded-md bg-surface-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted sm:hidden">
+                            {e.entity}
+                            {e.entity_id ? ` #${e.entity_id}` : ""}
+                          </code>
+                        )}
+                      </div>
+                      <span className="font-mono text-xs tabular-nums text-muted sm:hidden">
+                        {fmtWhen(e.created_at)}
                       </span>
+                    </div>
+
+                    {/* Full-width readable summary (never squeezed into a narrow column!) */}
+                    <span className="min-w-0 flex-1 leading-snug text-foreground/92">
+                      {e.summary || `${e.action} ${e.entity ?? ""}`}
+                    </span>
+
+                    {/* Right metadata on desktop */}
+                    <div className="hidden shrink-0 items-center gap-3 sm:flex">
                       {e.entity && (
-                        <code className="text-xs text-muted">
+                        <code className="rounded-md bg-surface-secondary px-2 py-0.5 font-mono text-xs text-muted">
                           {e.entity}
                           {e.entity_id ? ` #${e.entity_id}` : ""}
                         </code>
                       )}
-                      <span className="font-mono text-xs tabular-nums text-muted">
+                      <span className="w-28 text-right font-mono text-xs tabular-nums text-muted">
                         {fmtWhen(e.created_at)}
                       </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-            {/* Scroll shadows: top fade once scrolled, bottom fade while
-                there is more below. */}
-            <div
-              aria-hidden
-              className={`scroll-fade-top ${scrolledDown ? "opacity-100" : "opacity-0"}`}
-            />
-            <div
-              aria-hidden
-              className={`scroll-fade-bottom ${
-                scrollable && !atBottom ? "opacity-100" : "opacity-0"
-              }`}
-            />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </div>
       </div>

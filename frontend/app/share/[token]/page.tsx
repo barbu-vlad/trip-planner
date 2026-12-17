@@ -310,13 +310,24 @@ export default function ShareItineraryPage() {
             aria-hidden
             className="timeline-rail absolute -left-[2px] top-0 bottom-0 w-[2px]"
           />
-          {days.map(([day, evs]) => (
+          {days.map(([day, evs], dayIdx) => (
             <section key={day} className="relative flex flex-col gap-2">
-              <TimelineBullet kind="day" className="top-[26px]" />
-              <h2 className="ml-6 flex items-center gap-2 pt-6 text-sm font-bold uppercase tracking-wide text-muted">
-                <Icon name="calendar" />
-                {day === "__undated" ? "No date" : dayLabel(day)}
-              </h2>
+              <TimelineBullet kind="day" className="top-[28px]" />
+              <div className="ml-5 pt-5">
+                <h2 className="inline-flex w-fit items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-1.5 font-sans shadow-2xs">
+                  {day !== "__undated" && (
+                    <span className="rounded-md bg-accent px-2 py-0.5 text-xs font-bold tracking-wide text-accent-foreground">
+                      Day {dayIdx + 1}
+                    </span>
+                  )}
+                  <span className="text-sm font-semibold tracking-tight text-foreground">
+                    {day === "__undated" ? "To be planned" : dayLabel(day)}
+                  </span>
+                  <span className="rounded-md bg-surface-secondary px-2 py-0.5 font-mono text-xs font-medium text-muted">
+                    {evs.length} {evs.length === 1 ? "item" : "items"}
+                  </span>
+                </h2>
+              </div>
               <div className="flex flex-col gap-2">
                 {/* TimelineAccordion is itself a card — the bullet sits on
                     the rail next to it, icon = entry category. */}

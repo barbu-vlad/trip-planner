@@ -1,90 +1,118 @@
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import type { IconDefinition } from "@fortawesome/fontawesome-common-types";
 import {
+  faArrowRight,
   faBars,
   faBed,
   faBus,
   faCalendarDays,
+  faCamera,
   faCar,
   faChevronDown,
   faCircleCheck,
+  faClipboardList,
   faCompass,
   faCreditCard,
   faEuroSign,
+  faGlobe,
+  faImage,
   faKey,
-  faLock,
-  faMoneyBillTransfer,
-  faUserLock,
-  faUserPen,
+  faListUl,
   faLocationDot,
+  faLock,
+  faMagnifyingGlass,
+  faMap,
+  faMoneyBillTransfer,
+  faMoon,
   faMountainSun,
   faPencil,
   faPenToSquare,
   faPlane,
+  faPlus,
   faRightFromBracket,
   faRoute,
+  faShareNodes,
+  faShieldHalved,
   faShip,
   faSignsPost,
+  faSliders,
   faStar,
   faStopwatch,
   faSuitcaseRolling,
+  faSun,
   faTaxi,
   faTrain,
   faTrash,
   faTriangleExclamation,
   faUpRightFromSquare,
+  faUserLock,
+  faUserPen,
   faUsers,
+  faWallet,
+  faWandMagicSparkles,
   faXmark,
-  faImage,
-  faCamera,
 } from "@fortawesome/free-solid-svg-icons";
-import { faApple, faWaze } from "@fortawesome/free-brands-svg-icons";
+import { faApple, faGoogle, faWaze } from "@fortawesome/free-brands-svg-icons";
 
 /**
  * Central icon registry — every UI icon in the app comes from here, so the
- * whole interface uses one consistent icon family (Font Awesome Free, solid)
- * instead of ad-hoc emoji. Add new icons to this map and reference them by
- * name everywhere else.
+ * whole interface uses one consistent icon family (Font Awesome Free)
+ * instead of ad-hoc emoji or mismatched symbols.
  */
 export const ICONS = {
-  bars: faBars, // ☰ mobile menu
-  xmark: faXmark, // ✕ close
-  chevronDown: faChevronDown, // ▾ accordion
-  key: faKey, // 🔑 passkeys
-  signOut: faRightFromBracket, // ↩ sign out
-  plane: faPlane, // ✈️ flights / airport
-  bed: faBed, // 🛏️ stays / check-in
-  suitcase: faSuitcaseRolling, // 🧳 check-out / moving day
-  pin: faLocationDot, // 📍 activities / pins
-  mountain: faMountainSun, // 🏔️ nature activities
-  car: faCar, // 🚗 transport
-  taxi: faTaxi, // 🚕
-  ship: faShip, // ⛴️ ferry
-  train: faTrain, // 🚆
-  bus: faBus, // 🚌
-  compass: faCompass, // 🧭 fallback / branding
-  users: faUsers, // 👥 crew
-  star: faStar, // ★ activity map marker
-  calendar: faCalendarDays, // 🗓️ days
-  stopwatch: faStopwatch, // ⏱️ driving time
-  route: faRoute, // distance
-  signsPost: faSignsPost, // legs
-  warning: faTriangleExclamation, // ⚠️ schedule note
-  pencil: faPencil, // ✏️ edit
-  edit: faPenToSquare, // ✎ square-pen — the canonical "edit" glyph
-  check: faCircleCheck, // ✅ approved
-  lock: faLock, // 🔒 private
-  userLock: faUserLock, // 🔐 join a trip
-  userPen: faUserPen, // 📝 my account / profile edit
-  euro: faEuroSign, // 💶 totals
-  transfer: faMoneyBillTransfer, // 💱 other-currency entry
-  card: faCreditCard, // 💳 paid by
-  trash: faTrash, // 🗑 delete
-  image: faImage, // 🖼 photo placeholder / add photo
-  camera: faCamera, // 📷 take a photo
-  external: faUpRightFromSquare, //  open external link
-  apple: faApple, //  Apple Maps direction links
-  waze: faWaze, //  Waze navigation links
+  bars: faBars,
+  xmark: faXmark,
+  chevronDown: faChevronDown,
+  arrowRight: faArrowRight,
+  plus: faPlus,
+  key: faKey,
+  signOut: faRightFromBracket,
+  plane: faPlane,
+  bed: faBed,
+  suitcase: faSuitcaseRolling,
+  pin: faLocationDot,
+  mountain: faMountainSun,
+  car: faCar,
+  taxi: faTaxi,
+  ship: faShip,
+  train: faTrain,
+  bus: faBus,
+  compass: faCompass,
+  map: faMap,
+  list: faListUl,
+  globe: faGlobe,
+  users: faUsers,
+  star: faStar,
+  calendar: faCalendarDays,
+  stopwatch: faStopwatch,
+  route: faRoute,
+  signsPost: faSignsPost,
+  warning: faTriangleExclamation,
+  pencil: faPencil,
+  edit: faPenToSquare,
+  check: faCircleCheck,
+  lock: faLock,
+  shield: faShieldHalved,
+  audit: faClipboardList,
+  userLock: faUserLock,
+  userPen: faUserPen,
+  euro: faEuroSign,
+  wallet: faWallet,
+  transfer: faMoneyBillTransfer,
+  card: faCreditCard,
+  trash: faTrash,
+  image: faImage,
+  camera: faCamera,
+  share: faShareNodes,
+  sparkles: faWandMagicSparkles,
+  search: faMagnifyingGlass,
+  sliders: faSliders,
+  sun: faSun,
+  moon: faMoon,
+  external: faUpRightFromSquare,
+  google: faGoogle,
+  apple: faApple,
+  waze: faWaze,
 } satisfies Record<string, IconDefinition>;
 
 export type IconName = keyof typeof ICONS;
@@ -103,7 +131,6 @@ export function Icon({
 /**
  * Raw SVG string for contexts that build HTML directly (Leaflet markers,
  * popovers, divIcon markup) where a React component can't be rendered.
- * Uses `currentColor`, so it inherits the container's text colour.
  */
 export function faSvg(
   name: IconName,
@@ -113,7 +140,6 @@ export function faSvg(
   const [w, h, , , path] = icon.icon;
   const d = Array.isArray(path) ? path.join(" ") : path;
   const size = opts?.size ?? 14;
-  // inline: sit next to text (popovers, links) instead of on its own line.
   const style = opts?.inline
     ? "display:inline-block;vertical-align:-0.125em"
     : "display:block";

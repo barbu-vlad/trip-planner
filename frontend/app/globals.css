@@ -77,7 +77,7 @@
   --surface-secondary: oklch(0.24 0.02 210);
   --surface-tertiary: oklch(0.28 0.022 210);
   --overlay: oklch(0.22 0.02 210);
-  --muted: oklch(0.75 0.02 200);
+  --muted: oklch(0.79 0.018 200);
 
   /* Bioluminescent Mint */
   --accent: oklch(0.68 0.13 172); /* #38C9B0 */
@@ -213,13 +213,16 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-/* Destination titles & landing headlines get the Instrument Serif face with
-   tighter, more confident tracking. */
-h1,
-h2,
-.font-display {
-  font-family: var(--font-display);
-  letter-spacing: -0.02em;
+/* Destination titles & landing headlines use Instrument Serif. Wrapped in
+   @layer base and scoped to h1 + .font-display so utility h2s (like timeline
+   day pills) keep Plus Jakarta Sans and respect Tailwind font/weight classes. */
+@layer base {
+  h1,
+  .font-display {
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: -0.015em;
+  }
 }
 
 html,
@@ -558,6 +561,80 @@ body {
   height: 100%;
   width: 100%;
   z-index: 0;
+  background: var(--surface-secondary);
+  font-family: var(--font-sans);
+}
+
+/* Theme-aware, touch-friendly (40×40px) Leaflet Zoom controls & Attribution */
+.leaflet-touch .leaflet-bar,
+.leaflet-bar {
+  border: 1px solid var(--border) !important;
+  border-radius: var(--radius-xl) !important;
+  overflow: hidden;
+  box-shadow: var(--overlay-shadow) !important;
+  background: color-mix(in oklch, var(--surface) 92%, transparent) !important;
+  backdrop-filter: blur(10px);
+}
+.leaflet-touch .leaflet-bar a,
+.leaflet-bar a {
+  width: 40px !important;
+  height: 40px !important;
+  line-height: 40px !important;
+  background: transparent !important;
+  color: var(--foreground) !important;
+  border-bottom: 1px solid var(--border) !important;
+  font-size: 18px !important;
+  transition: background-color 0.15s ease;
+}
+.leaflet-touch .leaflet-bar a:last-child,
+.leaflet-bar a:last-child {
+  border-bottom: none !important;
+}
+.leaflet-bar a:hover,
+.leaflet-bar a:focus-visible {
+  background: color-mix(in oklch, var(--foreground) 10%, transparent) !important;
+  color: var(--accent) !important;
+}
+.leaflet-bar a.leaflet-disabled {
+  opacity: 0.38 !important;
+  color: var(--muted) !important;
+}
+.leaflet-container .leaflet-control-attribution {
+  background: color-mix(in oklch, var(--surface) 88%, transparent) !important;
+  backdrop-filter: blur(8px);
+  color: var(--muted) !important;
+  border: 1px solid color-mix(in oklch, var(--border) 70%, transparent);
+  border-radius: var(--radius-md);
+  margin: 0 8px 8px 0 !important;
+  padding: 2px 7px !important;
+  font-size: 10px !important;
+}
+.leaflet-container .leaflet-control-attribution a {
+  color: var(--accent) !important;
+  text-decoration: none;
+}
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: var(--overlay) !important;
+  color: var(--foreground) !important;
+  border: 1px solid var(--border);
+  box-shadow: var(--overlay-shadow) !important;
+}
+.leaflet-popup-content-wrapper {
+  border-radius: var(--radius-2xl) !important;
+}
+.leaflet-container a.leaflet-popup-close-button {
+  color: var(--muted) !important;
+  width: 28px !important;
+  height: 28px !important;
+  line-height: 26px !important;
+  top: 4px !important;
+  right: 4px !important;
+  border-radius: 9999px;
+}
+.leaflet-container a.leaflet-popup-close-button:hover {
+  color: var(--foreground) !important;
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
 }
 
 .trip-marker {

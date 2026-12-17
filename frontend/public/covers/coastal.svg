@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E3B43"/>
+      <stop offset="52%" stop-color="#1D6A73"/>
+      <stop offset="100%" stop-color="#E6C79C"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="280" x2="800" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B5D51"/>
+      <stop offset="100%" stop-color="#082429"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#sky)"/>
+  <circle cx="610" cy="145" r="56" fill="#F6E3BA" fill-opacity="0.88"/>
+  <path d="M0 300 C160 250, 290 290, 440 270 C590 250, 690 220, 800 245 L800 500 L0 500 Z" fill="#134E4A" fill-opacity="0.7"/>
+  <path d="M0 330 L800 330 L800 500 L0 500 Z" fill="url(#sea)"/>
+  <path d="M-20 355 C140 315, 250 385, 410 365 C550 348, 670 390, 820 360 L820 500 L-20 500 Z" fill="#093036"/>
+  <g stroke="#F6E3BA" stroke-opacity="0.24" stroke-width="1.5">
+    <path d="M480 356 H710"/>
+    <path d="M515 374 H680"/>
+    <path d="M545 392 H650"/>
+  </g>
+</svg>

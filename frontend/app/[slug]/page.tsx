@@ -30,6 +30,8 @@ import ItineraryMapPane from "@/components/ItineraryMapPane";
 import ScrollFade from "@/components/ScrollFade";
 import { orderDayItems } from "@/lib/dayRoute";
 import { useResolvedRoute } from "@/lib/useResolvedRoute";
+import { extractBoardingEndpoints } from "@/lib/flightArc";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 
 type EventPayload =
   | { kind: "flight"; flight: Flight }
@@ -90,10 +92,10 @@ const TYPE_FILTERS: { kind: EventType; icon: IconName; label: string }[] = [
 ];
 
 const filterChipCls = (active: boolean) =>
-  `inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm transition-all ${
+  `inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
     active
-      ? "bg-accent text-accent-foreground shadow-md shadow-accent/25"
-      : "bg-foreground/[0.05] hover:bg-foreground/[0.1] dark:bg-foreground/[0.08] dark:hover:bg-foreground/[0.14]"
+      ? "bg-accent text-accent-foreground shadow-sm"
+      : "border border-border/70 bg-surface text-foreground/85 hover:border-accent/40 hover:text-foreground"
   }`;
 
 export default function ItineraryPage() {
@@ -101,6 +103,9 @@ export default function ItineraryPage() {
   const { trip, slug, loading: tripsLoading } = useTrip();
   const { user, canEdit } = useAuth();
   const editable = canEdit(slug);
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const [mobilePane, setMobilePane] = useState<"timeline" | "map">("timeline");
+  const [activeDayKey, setActiveDayKey] = useState<string | null>(null);
   // Event kinds currently hidden by the type filter (empty = show all).
   const [hiddenTypes, setHiddenTypes] = useState<Set<EventType>>(new Set());
   // Draft/confirmed filter — global store, shared with the map & costs page.
@@ -684,289 +689,352 @@ export default function ItineraryPage() {
     trip?.transport && { icon: "car" as IconName, text: trip.transport },
   ].filter(Boolean) as { icon: IconName; text: string }[];
 
-  return (
-    // Desktop: the whole workspace fills the remaining viewport (header +
-    // main padding = 8rem) with NO global scroll — hero/KPI/filters stay put
-    // and the timeline scrolls inside its own pane. Mobile keeps the normal
-    // page scroll.
-    <div className="flex flex-col gap-8 lg:h-[calc(100vh-8rem)] lg:gap-5 lg:overflow-hidden">
-      {/* ---------- Hero ---------- */}
-      <Reveal className="lg:shrink-0">
-        <div className="flex flex-col gap-3 lg:gap-2">
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold uppercase tracking-[0.2em] text-accent">
-            <span>{trip ? tripDateLabel(trip) : ""}</span>
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-accent/10 px-2.5 py-0.5 text-[11px] tracking-normal">
-              <FontAwesomeIcon icon={TRIP_ICONS.clock} className="text-[10px]" />
-              {dayCount} {dayCount === 1 ? "day" : "days"}
-            </span>
-          </p>
-          {/* lg:text-3xl keeps the pinned header slim on short desktops so
-              the timeline pane keeps as much height as possible. */}
-          <h1 className="font-display text-4xl font-bold leading-tight sm:text-5xl lg:text-3xl">
-            {trip?.title || "Trip"}{" "}
-            {trip?.subtitle && <span className="text-gradient">{trip.subtitle}</span>}
-          </h1>
-          {chips.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
-              {chips.map((c) => (
-                <span
-                  key={c.text}
-                  className="glass inline-flex items-center gap-1.5 rounded-lg px-3 py-1"
-                >
-                  <Icon name={c.icon} /> {c.text}
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="max-w-xl text-sm text-muted">
-              Day-by-day timeline — flights, stays and activities sorted by date.
-              Tap a card to expand its photo and details.
-            </p>
-            {/* Share lives in the site header only — no duplicate trigger here. */}
-          </div>
-        </div>
-      </Reveal>
+  const jumpToDay = (dayKey: string) => {
+    setActiveDayKey(dayKey);
+    if (!isDesktop && mobilePane === "map") {
+      setMobilePane("timeline");
+      window.setTimeout(() => {
+        document.getElementById(dayKey)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 80);
+      return;
+    }
+    document.getElementById(dayKey)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
-      {/* ---------- KPI strip ----------
-          Compact clickable cards: category KPIs filter the timeline, the
-          rest jump to the map / ledger. */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 lg:shrink-0">
-        {kpis.map((k, i) => {
-          const inner = (
-            <span className="flex min-h-16 w-full min-w-0 items-center justify-start gap-2.5 rounded-xl border border-border/70 bg-surface px-3 py-2 text-left shadow-sm transition-colors hover:border-accent/40">
-              <span
-                className="flex size-8 shrink-0 items-center justify-center rounded-lg"
-                style={{
-                  backgroundColor: `color-mix(in oklab, ${k.tint} 13%, transparent)`,
-                  color: k.tint,
-                }}
-              >
-                <FontAwesomeIcon icon={k.icon} className="text-xs" />
+  return (
+    // Desktop: cohesive studio layout filling viewport without vertical header bloat!
+    // Mobile: natural page scroll with an instant Timeline | Map toggle.
+    <div className="flex flex-col gap-4 lg:h-[calc(100vh-6.25rem)] lg:gap-3 lg:overflow-hidden">
+      {/* ---------- Compact Editorial Studio Sub-Header ---------- */}
+      <div className="flex flex-col gap-3 border-b border-border/75 pb-3 lg:shrink-0">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          {/* Left: Destination serif title + dates & crew summary */}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-accent">
+              <span>{trip ? tripDateLabel(trip) : "Itinerary"}</span>
+              <span className="inline-flex items-center gap-1 rounded-md bg-accent/10 px-2 py-0.5 text-[11px] tracking-normal">
+                <FontAwesomeIcon icon={TRIP_ICONS.clock} className="text-[10px]" />
+                {dayCount} {dayCount === 1 ? "day" : "days"}
               </span>
-              <span className="flex min-w-0 flex-1 flex-col items-start leading-tight">
-                <span className="truncate font-mono text-sm font-bold tabular-nums text-foreground">
-                  {k.value}
+              {trip?.transport && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-surface px-2 py-0.5 text-[11px] font-medium normal-case tracking-normal text-muted">
+                  <Icon name="car" className="text-[10px]" /> {trip.transport}
                 </span>
-                <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted">
-                  {k.label}
+              )}
+            </div>
+            <h1 className="mt-0.5 font-display text-3xl leading-tight sm:text-4xl lg:text-[2.15rem]">
+              {trip?.title || "Trip"}{" "}
+              {trip?.subtitle && <span className="text-gradient italic">{trip.subtitle}</span>}
+            </h1>
+          </div>
+
+          {/* Right: 6 compact interactive KPI tiles */}
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6 xl:shrink-0">
+            {kpis.map((k) => {
+              const inner = (
+                <span className="flex h-full min-h-13 w-full min-w-0 items-center gap-2 rounded-xl border border-border/75 bg-surface px-2.5 py-1.5 text-left shadow-2xs transition-colors hover:border-accent/45">
+                  <span
+                    className="flex size-7 shrink-0 items-center justify-center rounded-lg"
+                    style={{
+                      backgroundColor: `color-mix(in oklab, ${k.tint} 14%, transparent)`,
+                      color: k.tint,
+                    }}
+                  >
+                    <FontAwesomeIcon icon={k.icon} className="text-[11px]" />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                    <span className="truncate font-mono text-xs font-bold tabular-nums text-foreground sm:text-[13px]">
+                      {k.value}
+                    </span>
+                    <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted">
+                      {k.label}
+                    </span>
+                  </span>
                 </span>
-                <span className="truncate font-mono text-[10px] text-muted/75">{k.sub ?? "\u00a0"}</span>
-              </span>
-            </span>
-          );
-          return (
-            <Reveal key={k.label} delay={i * 60}>
-              {k.href ? (
-                <a href={k.href} className="block h-full min-w-0 text-left no-underline">
+              );
+              return k.href ? (
+                <a key={k.label} href={k.href} className="block min-w-0 no-underline">
                   {inner}
                 </a>
               ) : (
-                <button type="button" onClick={k.onClick} className="block h-full w-full min-w-0 cursor-pointer text-left">
+                <button
+                  key={k.label}
+                  type="button"
+                  onClick={k.onClick}
+                  className="block w-full min-w-0 cursor-pointer text-left"
+                >
                   {inner}
                 </button>
-              )}
-            </Reveal>
-          );
-        })}
+              );
+            })}
+          </div>
+        </div>
+
+        {/* ---------- Filter & Mobile Timeline/Map Toggle Row ---------- */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="relative min-w-0 flex-1">
+            <div
+              ref={filterRowRef}
+              onScroll={updateFilterFades}
+              className="no-scrollbar flex items-center gap-1.5 overflow-x-auto"
+            >
+              <div ref={filterContentRef} className="flex shrink-0 items-center gap-1.5">
+                <div
+                  role="group"
+                  aria-label="Filter timeline by type"
+                  className="flex shrink-0 items-center gap-1.5"
+                >
+                  {TYPE_FILTERS.map((tf) => {
+                    const active = !hiddenTypes.has(tf.kind);
+                    return (
+                      <button
+                        key={tf.kind}
+                        type="button"
+                        onClick={(e) => {
+                          if (suppressClickRef.current) {
+                            suppressClickRef.current = false;
+                            return;
+                          }
+                          if (e.altKey || e.metaKey || e.ctrlKey) isolateType(tf.kind);
+                          else toggleType(tf.kind);
+                        }}
+                        {...pressHandlers(tf.kind)}
+                        aria-pressed={active}
+                        title="Click to toggle · Alt+click (or long-press) to isolate"
+                        className={`${filterChipCls(active)} shrink-0`}
+                      >
+                        <Icon name={tf.icon} /> {tf.label}
+                      </button>
+                    );
+                  })}
+                  {hiddenTypes.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setHiddenTypes(new Set())}
+                      className="min-h-9 shrink-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/10"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <span aria-hidden className="hidden h-5 w-px shrink-0 bg-border lg:block" />
+                <div className="hidden shrink-0 lg:block">
+                  <StatusFilterChips chipClassName="min-h-9 px-3 py-1.5 text-xs" />
+                </div>
+              </div>
+            </div>
+            <div
+              aria-hidden
+              className={`scroll-fade-left ${filterFadeL ? "opacity-100" : "opacity-0"}`}
+            />
+            <div
+              aria-hidden
+              className={`scroll-fade-right ${filterFadeR ? "opacity-100" : "opacity-0"}`}
+            />
+          </div>
+
+          {/* Mobile status filter + Timeline | Map switch */}
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 lg:hidden">
+            <StatusFilterChips chipClassName="min-h-9 px-3 py-1.5 text-xs" />
+            <div
+              role="tablist"
+              aria-label="Mobile view mode"
+              className="inline-flex rounded-xl border border-border bg-surface-secondary/80 p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobilePane === "timeline"}
+                onClick={() => setMobilePane("timeline")}
+                className={`inline-flex min-h-8.5 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
+                  mobilePane === "timeline"
+                    ? "bg-surface text-foreground shadow-2xs"
+                    : "text-muted hover:text-foreground"
+                }`}
+              >
+                <Icon name="list" className="text-[11px]" /> Timeline
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobilePane === "map"}
+                onClick={() => setMobilePane("map")}
+                className={`inline-flex min-h-8.5 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
+                  mobilePane === "map"
+                    ? "bg-surface text-foreground shadow-2xs"
+                    : "text-muted hover:text-foreground"
+                }`}
+              >
+                <Icon name="map" className="text-[11px]" /> Map
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* ---------- Filters ----------
-          lg+: type chips + status chips share ONE scrollable line with
-          gradient shadows on the overflow side(s). Mobile: the type chips
-          keep the scrollable line, and the draft/confirmed filter becomes a
-          compact select on its own line underneath. */}
-      <Reveal className="lg:shrink-0">
-        <div className="relative">
-          <div
-            ref={filterRowRef}
-            onScroll={updateFilterFades}
-            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto"
-          >
-            <div ref={filterContentRef} className="flex shrink-0 items-center gap-1.5">
+      {/* ---------- Split-Screen Workspace ---------- */}
+      <div className="lg:flex lg:min-h-0 lg:flex-1 lg:gap-5">
+        {/* Left Pane: Day Jump Strip + Scrollable Timeline */}
+        <div
+          className={`flex flex-col gap-2.5 lg:h-full lg:min-w-0 lg:flex-1 ${
+            !isDesktop && mobilePane === "map" ? "hidden" : ""
+          }`}
+        >
+          {/* Quick Day Jump Strip */}
+          {days.length > 1 && (
             <div
-              role="group"
-              aria-label="Filter timeline by type"
-              className="flex shrink-0 items-center gap-1.5"
+              aria-label="Jump to day"
+              className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto pb-0.5"
             >
-              {TYPE_FILTERS.map((tf) => {
-                const active = !hiddenTypes.has(tf.kind);
+              {days.map((d, idx) => {
+                const shortDate = d.date
+                  ? new Date(d.date + "T00:00:00").toLocaleDateString("en-GB", {
+                      day: "numeric",
+                      month: "short",
+                    })
+                  : "TBD";
+                const isCurr = activeDayKey ? activeDayKey === d.key : idx === 0;
                 return (
                   <button
-                    key={tf.kind}
+                    key={d.key}
                     type="button"
-                    onClick={(e) => {
-                      if (suppressClickRef.current) {
-                        suppressClickRef.current = false;
-                        return;
-                      }
-                      if (e.altKey || e.metaKey || e.ctrlKey) isolateType(tf.kind);
-                      else toggleType(tf.kind);
-                    }}
-                    {...pressHandlers(tf.kind)}
-                    aria-pressed={active}
-                    title="Click to toggle · Alt+click (or long-press) to show only this"
-                    className={`${filterChipCls(active)} shrink-0 lg:gap-1 lg:px-2.5 lg:py-1 lg:text-xs`}
+                    onClick={() => jumpToDay(d.key)}
+                    className={`inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                      isCurr
+                        ? "border-accent/45 bg-accent/10 font-semibold text-accent"
+                        : "border-border/70 bg-surface text-muted hover:border-accent/30 hover:text-foreground"
+                    }`}
                   >
-                    <Icon name={tf.icon} /> {tf.label}
+                    <span className="font-semibold">Day {idx + 1}</span>
+                    <span className="font-mono text-[11px] opacity-80">{shortDate}</span>
                   </button>
                 );
               })}
-              {hiddenTypes.size > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setHiddenTypes(new Set())}
-                  className="shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium text-accent transition-colors hover:bg-accent/10 lg:px-2 lg:py-1 lg:text-xs"
+            </div>
+          )}
+
+          <ScrollFade className="lg:min-h-0 lg:flex-1">
+            <div className="relative ml-1 flex flex-col border-l-2 border-foreground/12 lg:ml-5 lg:pb-8 lg:pr-1.5">
+              <span
+                aria-hidden
+                className="timeline-rail absolute -left-[2px] top-0 bottom-0 w-[2px]"
+              />
+              {days.map((day, dayIdx) => (
+                <section
+                  key={day.key}
+                  id={day.key}
+                  className="relative scroll-mt-24 lg:scroll-mt-3"
                 >
-                  Show all
-                </button>
+                  <TimelineBullet kind="day" className="top-[24px]" />
+                  {/* Solid surface sticky day bar — crisp Plus Jakarta Sans mixed-case hierarchy */}
+                  <div className="sticky top-[68px] z-20 -mr-1 ml-5 mt-4 bg-background/95 py-1.5 backdrop-blur-md lg:top-0">
+                    <h2 className="inline-flex w-fit items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-1.5 font-sans shadow-2xs">
+                      <span className="rounded-md bg-accent px-2 py-0.5 text-xs font-bold tracking-wide text-accent-foreground">
+                        Day {dayIdx + 1}
+                      </span>
+                      <span className="text-sm font-semibold tracking-tight text-foreground">
+                        {day.label}
+                      </span>
+                      <span className="rounded-md bg-surface-secondary px-2 py-0.5 font-mono text-xs font-medium text-muted">
+                        {day.events.length} {day.events.length === 1 ? "item" : "items"}
+                      </span>
+                    </h2>
+                  </div>
+                  <AnimatePresence mode="popLayout">
+                    {day.events.map((ev) => (
+                      <motion.div
+                        key={ev.id}
+                        layout
+                        initial={{ y: 8, opacity: 0 }}
+                        animate={{ y: 0, opacity: 1 }}
+                        exit={{ opacity: 0, transition: { duration: 0.15 } }}
+                        transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                        id={
+                          ev.entity && ev.itemId != null
+                            ? `item-${ev.entity}:${ev.itemId}`
+                            : undefined
+                        }
+                      >
+                        {ev.leg &&
+                        ev.wpIndex != null &&
+                        waypoints[ev.wpIndex - 1] &&
+                        waypoints[ev.wpIndex] ? (
+                          <div className="relative pl-6 pt-2">
+                            <span
+                              aria-hidden
+                              className="absolute -left-[5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-foreground/25"
+                            />
+                            <LegCard
+                              leg={ev.leg}
+                              from={waypoints[ev.wpIndex - 1]}
+                              to={waypoints[ev.wpIndex]}
+                            />
+                          </div>
+                        ) : ev.leg ? (
+                          <div className="relative ml-6 flex items-center gap-1.5 pl-6 pt-1 text-xs text-muted">
+                            <span
+                              aria-hidden
+                              className="absolute -left-[5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-foreground/25"
+                            />
+                            <Icon name="car" className="text-[10px] opacity-70" />
+                            <span className="tabular-nums">
+                              {Math.round(ev.leg.km)} km · ~{fmtDuration(ev.leg.minutes)} drive
+                            </span>
+                          </div>
+                        ) : null}
+                        <div className="relative py-1.5 pl-6">
+                          <TimelineBullet
+                            kind={ev.kind}
+                            category={ev.category}
+                            draft={ev.status === "draft"}
+                            className="top-[16px]"
+                          />
+                          {ev.node}
+                        </div>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                </section>
+              ))}
+              {days.length === 0 && (
+                <div className="mt-6 pl-4">
+                  <EmptyState
+                    icon="compass"
+                    title="Nothing matches your filters"
+                    hint="No itinerary items match the active category or status filters."
+                    action={
+                      hiddenTypes.size > 0 || statusFilter !== "all" ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => {
+                            setHiddenTypes(new Set());
+                            setStatusFilter("all");
+                          }}
+                        >
+                          Show all items
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                </div>
               )}
             </div>
-            {/* Divider + status chips share the line on lg+; on mobile the
-                status filter becomes the select below. */}
-            <span aria-hidden className="hidden h-5 w-px shrink-0 bg-foreground/15 lg:block" />
-            {/* shrink-0 keeps the status group at its content width inside
-                the scroll row, so its chips never wrap onto a second line. */}
-            <div className="hidden shrink-0 lg:block">
-              <StatusFilterChips
-                chipClassName="lg:px-2.5 lg:py-1 lg:text-xs"
-              />
-            </div>
+          </ScrollFade>
+        </div>
+
+        {/* Right Pane (Desktop permanent split-screen, Mobile on-demand Map tab):
+            Only mounted when visible so Leaflet always measures a real container! */}
+        {(isDesktop || mobilePane === "map") && (
+          <div className="h-[64vh] min-h-[420px] w-full lg:h-full lg:min-h-0 lg:min-w-0 lg:flex-1">
+            <div className="h-full overflow-hidden rounded-2xl border border-border/80 shadow-sm">
+              <ItineraryMapPane />
             </div>
           </div>
-          <div
-            aria-hidden
-            className={`scroll-fade-left ${filterFadeL ? "opacity-100" : "opacity-0"}`}
-          />
-          <div
-            aria-hidden
-            className={`scroll-fade-right ${filterFadeR ? "opacity-100" : "opacity-0"}`}
-          />
-        </div>
-        {/* Mobile: draft/confirmed as the same chip buttons as desktop, on
-            their own line under the type filters (the select variant looked
-            out of place). */}
-        <div className="mt-1.5 lg:hidden">
-          <StatusFilterChips />
-        </div>
-      </Reveal>
-
-      {/* ---------- Split-screen workspace ----------
-          Desktop: the two panes fill the remaining viewport height —
-          internally scrolling timeline on the left (hidden scrollbar + scroll
-          shadows), edge-to-edge map on the right. Flex (not grid): a grid row
-          would grow to content height and the panes would overflow instead of
-          scrolling. Mobile/tablet: timeline only, normal page scroll. */}
-      <div className="lg:flex lg:min-h-0 lg:flex-1 lg:gap-6">
-      <ScrollFade className="lg:h-full lg:min-w-0 lg:flex-1">
-
-      {/* ---------- Timeline ----------
-          One section per day. The date pill is a direct child of the section
-          and `sticky`, so it pins to the top of the scrolling pane while that
-          day's events scroll past; the pulse node marks the day on the rail. */}
-      {/* lg:ml-6 keeps the 30px timeline bullets (they hang ~20px left of the
-          rail) inside the scrolling pane instead of clipping at its edge. */}
-      <div className="relative ml-1 flex flex-col border-l-2 border-foreground/10 lg:ml-6 lg:pb-6 lg:pr-1">
-        {/* Gradient rail: a thin strip laid over the container's left border */}
-        <span
-          aria-hidden
-          className="timeline-rail absolute -left-[2px] top-0 bottom-0 w-[2px]"
-        />
-        {days.map((day) => (
-          <section key={day.key} className="relative">
-            {/* Day node on the rail — calendar bullet, like the timeline
-                reference's version markers. */}
-            <TimelineBullet kind="day" className="top-[26px]" />
-            <h2 className="glass sticky top-[74px] z-10 ml-6 mt-6 inline-flex w-fit items-center gap-2 rounded-lg px-4 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-foreground/80 shadow-sm lg:top-2">
-              {day.label}
-              <span className="rounded-sm bg-accent/12 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-accent">
-                {day.events.length} {day.events.length === 1 ? "item" : "items"}
-              </span>
-            </h2>
-            <AnimatePresence mode="popLayout">
-            {day.events.map((ev) => {
-              return (
-                <motion.div
-                  key={ev.id}
-                  layout
-                  initial={{ y: 10, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ opacity: 0, transition: { duration: 0.15 } }}
-                  transition={{ type: "spring", stiffness: 380, damping: 32 }}
-                  id={ev.entity && ev.itemId != null ? `item-${ev.entity}:${ev.itemId}` : undefined}
-                >
-                  {/* OSRM road-trip card between the previous stop and this
-                      one: route string + one-tap links into Google/Apple/Waze
-                      (same OSRM data as the map). */}
-                  {ev.leg && ev.wpIndex != null && waypoints[ev.wpIndex - 1] && waypoints[ev.wpIndex] ? (
-                    <Reveal className="relative pl-6 pt-2">
-                      <span
-                        aria-hidden
-                        className="absolute -left-[5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-foreground/20"
-                      />
-                      <LegCard leg={ev.leg} from={waypoints[ev.wpIndex - 1]} to={waypoints[ev.wpIndex]} />
-                    </Reveal>
-                  ) : ev.leg ? (
-                    <Reveal className="relative ml-6 flex items-center gap-1.5 pl-6 pt-1 text-xs text-muted">
-                      <span
-                        aria-hidden
-                        className="absolute -left-[5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-foreground/20"
-                      />
-                      <Icon name="car" className="text-[10px] opacity-70" />
-                      <span className="tabular-nums">
-                        {Math.round(ev.leg.km)} km · ~{fmtDuration(ev.leg.minutes)} drive
-                      </span>
-                    </Reveal>
-                  ) : null}
-                  <Reveal className="relative py-2 pl-6">
-                    {/* Category bullet on the rail — icon + tint = entry type;
-                        amber outline when the item is still a draft. */}
-                    <TimelineBullet
-                      kind={ev.kind}
-                      category={ev.category}
-                      draft={ev.status === "draft"}
-                      className="top-[18px]"
-                    />
-                    {ev.node}
-                  </Reveal>
-                </motion.div>
-              );
-            })}
-            </AnimatePresence>
-          </section>
-        ))}
-        {days.length === 0 && (
-          <Reveal className="mt-6">
-            <EmptyState
-              icon="compass"
-              title="Nothing to show yet"
-              hint="No entries match the current filters — turn some types back on."
-              action={
-                hiddenTypes.size > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onPress={() => setHiddenTypes(new Set())}
-                  >
-                    Show all
-                  </Button>
-                ) : undefined
-              }
-            />
-          </Reveal>
         )}
       </div>
-      </ScrollFade>
 
-      {/* Right pane — full-height trip map filling the workspace row. */}
-      <div className="hidden lg:block lg:h-full lg:min-w-0 lg:flex-1">
-        <div className="h-full overflow-hidden rounded-2xl border border-border/70 shadow-sm">
-          <ItineraryMapPane />
-        </div>
-      </div>
-      </div>
-
-      {/* Floating booking assistant (editors only — checks permissions itself). */}
+      {/* Co-Pilot booking assistant */}
       <ChatAssistant onChanged={refresh} />
     </div>
   );
@@ -980,30 +1048,30 @@ function LegCard({ leg, from, to }: { leg: TravelLeg; from: RouteWaypoint; to: R
   const apple = `https://maps.apple.com/?saddr=${from.lat},${from.lng}&daddr=${to.lat},${to.lng}&dirflg=d`;
   const waze = `https://www.waze.com/ul?ll=${to.lat},${to.lng}&navigate=yes`;
   const btn =
-    "inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-surface text-[11px] text-muted no-underline transition-colors hover:border-accent/40 hover:text-accent";
+    "inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-xs text-muted no-underline transition-colors hover:border-accent/50 hover:text-accent";
   return (
     <div
-      className="rounded-xl border border-border/75 bg-surface px-3 py-2 shadow-sm transition-all hover:shadow-md"
+      className="rounded-xl border border-border/80 bg-surface px-3 py-2 shadow-2xs transition-all hover:shadow-sm"
       style={{ borderLeft: "4px solid var(--cat-drive)" }}
       onMouseEnter={() =>
         setMapLegFocus({ fromLat: from.lat, fromLng: from.lng, toLat: to.lat, toLng: to.lng, fromLabel: from.name, toLabel: to.name })
       }
       onMouseLeave={() => setMapLegFocus(null)}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2.5">
         <div className="min-w-0 text-xs">
-          <span className="font-semibold">Road trip</span>
+          <span className="font-semibold text-foreground">Road trip</span>
           <span className="text-muted"> · </span>
           <span className="text-muted">
             {leg.from} → {leg.to}
           </span>
-          <div className="mt-0.5 tabular-nums text-muted">
+          <div className="mt-0.5 font-mono text-[11px] tabular-nums text-muted">
             {Math.round(leg.km)} km · ~{fmtDuration(leg.minutes)} drive
           </div>
         </div>
-        <div className="flex shrink-0 gap-1">
+        <div className="flex shrink-0 gap-1.5">
           <a href={gmaps} target="_blank" rel="noreferrer" title="Open in Google Maps" aria-label="Open in Google Maps" className={btn}>
-            <Icon name="pin" />
+            <Icon name="google" />
           </a>
           <a href={apple} target="_blank" rel="noreferrer" title="Open in Apple Maps" aria-label="Open in Apple Maps" className={btn}>
             <Icon name="apple" />
@@ -1180,11 +1248,9 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
     f.arr_gate && `Arr. gate ${f.arr_gate}`,
     f.arr_baggage && `Baggage ${f.arr_baggage}`,
   ].filter(Boolean);
-  // Big-ticket IATA codes when the route names two airports ("OTP-EDI").
-  const routeCodes = (() => {
-    const m = f.route?.match(/([A-Za-z]{3})\s*[-–—→>]+\s*([A-Za-z]{3})/);
-    return m ? [m[1].toUpperCase(), m[2].toUpperCase()] : null;
-  })();
+  // Big-ticket IATA codes when the route names genuine uppercase IATA codes
+  // (never false-matching lowercase substrings like "Departure" → "URE").
+  const routeCodes = extractBoardingEndpoints(f.route);
   const resolvedRoute = useResolvedRoute(f.route);
   const [refCopied, setRefCopied] = useState(false);
   const copyRef = async () => {

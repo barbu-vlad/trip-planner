@@ -80,7 +80,7 @@ export function DateTimeField({
             {(segment) => <SegmentedDateField.Segment segment={segment} />}
           </SegmentedDateField.Input>
           <SegmentedDateField.Suffix>
-            <DatePicker.Trigger>
+            <DatePicker.Trigger className="flex size-9 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-foreground/8 hover:text-foreground">
               <DatePicker.TriggerIndicator />
             </DatePicker.Trigger>
           </SegmentedDateField.Suffix>

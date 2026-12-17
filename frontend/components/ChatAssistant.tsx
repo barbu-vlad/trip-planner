@@ -306,8 +306,12 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
   // has to refine and hit send.
   useEffect(() => {
     return onAssistantSeed((seed) => {
+      if (seed.toggle && !seed.text && !seed.images?.length && !seed.pdfs?.length) {
+        setOpen((prev) => !prev);
+        return;
+      }
       setOpen(true);
-      setInput(seed.text);
+      if (seed.text !== undefined) setInput(seed.text);
       if (seed.images?.length)
         setImages((prev) => [...prev, ...seed.images!].slice(0, 4));
       if (seed.pdfs?.length)
@@ -548,35 +552,39 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
 
   return (
     <>
-      {/* Floating toggle — on mobile it sits above the bottom dock (h-14 +
-          12px margin + safe-area inset); from sm: up it returns to the corner. */}
+      {/* Desktop pill trigger — hidden on mobile (<sm) because the mobile
+          bottom dock now hosts a dedicated Co-Pilot button with zero card/map
+          occlusion. */}
       <button
         type="button"
         onClick={() => (open ? closeAssistant() : setOpen(true))}
-        aria-label={open ? "Close assistant" : "Open booking assistant"}
-        className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-5 z-50 flex items-center justify-center rounded-full shadow-xl shadow-foreground/20 transition hover:scale-105 active:scale-95 sm:bottom-5"
+        aria-label={open ? "Close Co-Pilot" : "Open Co-Pilot booking assistant"}
+        className="fixed bottom-5 right-5 z-[1150] hidden cursor-pointer items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold shadow-xl shadow-foreground/20 ring-1 ring-white/15 transition hover:scale-[1.03] active:scale-95 sm:inline-flex"
         style={{
-          width: 60,
-          height: 60,
           background: open
-            ? "color-mix(in srgb, var(--color-foreground) 85%, transparent)"
-            : "linear-gradient(135deg, #134E4A, #0F766E)",
-          color: open ? "var(--color-background)" : "#fff",
+            ? "color-mix(in srgb, var(--color-foreground) 90%, transparent)"
+            : "linear-gradient(135deg, #0B5D51, #0F766E)",
+          color: open ? "var(--color-background)" : "#FAF8F5",
         }}
       >
         {open ? (
-          <Icon name="xmark" className="text-xl" />
+          <>
+            <Icon name="xmark" className="text-sm" />
+            <span>Close</span>
+          </>
         ) : (
-          <SparkleIcon className="h-7 w-7" />
+          <>
+            <SparkleIcon className="h-4 w-4" />
+            <span>Co-Pilot</span>
+          </>
         )}
       </button>
 
-      {/* Panel — on mobile a full-screen sheet (background scroll is locked
-          while it's open, see the effect above); the header × closes it.
-          From sm: up it's the classic floating card above the corner button. */}
+      {/* Panel — on mobile a full-screen sheet; from sm: up a high-elevation
+          floating studio card above all Leaflet map controls (z-[1200]). */}
       {open && (
         <div
-          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)] sm:inset-x-auto sm:bottom-24 sm:right-5 sm:top-auto sm:max-h-[82vh] sm:w-[min(30rem,calc(100vw-2.5rem))] sm:rounded-3xl sm:border sm:border-foreground/15 sm:bg-background/95 sm:shadow-2xl sm:backdrop-blur-xl"
+          className="fixed inset-0 z-[1200] flex flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)] sm:inset-x-auto sm:bottom-20 sm:right-5 sm:top-auto sm:max-h-[80vh] sm:w-[min(29rem,calc(100vw-2.5rem))] sm:rounded-2xl sm:border sm:border-border sm:bg-surface sm:shadow-2xl"
           style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
           role="dialog"
           aria-label="Booking assistant"

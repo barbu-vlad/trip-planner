@@ -45,7 +45,11 @@ export function passesStatusFilter(status: string | null | undefined, filter: St
 
 function subscribe(fn: () => void) {
   listeners.add(fn);
-  hydrate();
+  if (!hydrated && typeof window !== "undefined") {
+    // Defer localStorage hydration until after React finishes matching the
+    // initial SSR snapshot ("all") across the whole component tree.
+    window.setTimeout(hydrate, 0);
+  }
   return () => {
     listeners.delete(fn);
   };

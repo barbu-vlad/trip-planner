@@ -34,7 +34,17 @@ const TripContext = createContext<TripState | null>(null);
  *  public read-only trip view — without reserving it, the shell treated every
  *  /share/<token> as a trip slug and the trip navigation replaced the shared
  *  view with links to /share/itinerary & friends. */
-const RESERVED_SEGMENTS = new Set(["admin", "audit", "share"]);
+const RESERVED_SEGMENTS = new Set([
+  "account",
+  "admin",
+  "audit",
+  "map",
+  "costs",
+  "share",
+  "share-target",
+  "uploads",
+  "api",
+]);
 
 function slugFromPath(pathname: string): string | null {
   const seg = pathname.split("/").filter(Boolean)[0];

@@ -49,6 +49,32 @@ export function parseFlightRefs(route: string | null): AirportRef[] {
   });
 }
 
+/**
+ * Extract big boarding-pass endpoint codes/short labels without false-matching
+ * lowercase words like "Departure → Edinburgh (EDI)" as "URE → EDI".
+ * Only treats uppercase 3-letter tokens (\b[A-Z]{3}\b) as IATA airport codes.
+ */
+export function extractBoardingEndpoints(
+  route: string | null | undefined
+): [string, string] | null {
+  if (!route) return null;
+  const refs = parseFlightRefs(route);
+  if (refs.length < 2) return null;
+  const a = refs[0];
+  const b = refs[refs.length - 1];
+  // Require at least one genuine uppercase 3-letter IATA code across the pair.
+  if (!a.code && !b.code) return null;
+  const fmtSide = (r: AirportRef, fallback: string) => {
+    if (r.code) return r.code;
+    if (r.name) {
+      const firstWord = r.name.split(/\s+/)[0];
+      return firstWord.length <= 10 ? firstWord : `${firstWord.slice(0, 9)}…`;
+    }
+    return fallback;
+  };
+  return [fmtSide(a, "ORIGIN"), fmtSide(b, "DEST")];
+}
+
 /** Draw a pair only when it isn't the same point (or its reverse). */
 function samePoint(a: ResolvedPoint, b: ResolvedPoint) {
   return a.label === b.label || (a.lat === b.lat && a.lng === b.lng);
@@ -111,6 +137,9 @@ async function geocode(ref: AirportRef, cache: Record<string, CacheEntry>): Prom
         );
         const data = (await res.json()) as { lat?: string; lon?: string; display_name?: string }[];
         if (Array.isArray(data) && data[0]?.lat && data[0]?.lon) {
+          const parsedLat = Number(data[0].lat);
+          const parsedLng = Number(data[0].lon);
+          if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) continue;
           // Full display name ("Aeroportul Henri Coandă - Otopeni (OTP)",
           // "Edinburgh Airport") — cards show it, not just the code.
           const first = (data[0].display_name || "").split(",")[0].trim();
@@ -120,8 +149,8 @@ async function geocode(ref: AirportRef, cache: Record<string, CacheEntry>): Prom
               : `${first} (${ref.code})`
             : first || ref.name!;
           const entry: CacheEntry = {
-            lat: Number(data[0].lat),
-            lng: Number(data[0].lon),
+            lat: parsedLat,
+            lng: parsedLng,
             label,
             at: Date.now(),
           };
@@ -207,6 +236,14 @@ export function arcLatLngs(
   b: { lat: number; lng: number },
   steps = 48
 ): [number, number][] | null {
+  if (
+    !Number.isFinite(a?.lat) ||
+    !Number.isFinite(a?.lng) ||
+    !Number.isFinite(b?.lat) ||
+    !Number.isFinite(b?.lng)
+  ) {
+    return null;
+  }
   const dx = b.lng - a.lng;
   const dy = b.lat - a.lat;
   const dist = Math.hypot(dx, dy);

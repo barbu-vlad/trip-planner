@@ -1,21 +1,18 @@
 /**
- * Tiny event bus connecting the trip map to the chat assistant: the map
- * (search result or a clicked point) seeds the assistant with a ready-made
- * message ("add an activity here…") and opens the panel, so the user only
- * has to attach photos / add details and confirm the proposal.
- *
- * Only one ChatAssistant is mounted per page, so a single handler slot is
- * enough — no full pub/sub needed.
+ * Tiny event bus connecting the trip header, mobile dock, and map to the
+ * Booking Assistant (Co-Pilot): allows opening/toggling the panel from any
+ * toolbar button or seeding it with a pre-filled prompt + attachments.
  */
 
 export interface AssistantSeed {
-  /** Pre-filled message placed in the assistant input (not sent yet). */
-  text: string;
-  /** Photos attached to the input as data URLs (e.g. a photo shared into
-   *  the PWA that should become a NEW item's picture). */
+  /** Pre-filled message placed in the assistant input (not sent yet). Empty opens the panel as-is. */
+  text?: string;
+  /** Photos attached to the input as data URLs. */
   images?: string[];
-  /** PDFs attached to the input (booking confirmations shared into the PWA). */
+  /** PDFs attached to the input. */
   pdfs?: { name: string; dataUrl: string }[];
+  /** Toggle open/closed if no text is provided. */
+  toggle?: boolean;
 }
 
 type Handler = (seed: AssistantSeed) => void;
@@ -37,4 +34,9 @@ export function seedAssistant(
   pdfs?: { name: string; dataUrl: string }[]
 ): void {
   handler?.({ text, images, pdfs });
+}
+
+/** Open (or toggle) the Booking Assistant from the header or mobile bottom dock. */
+export function openAssistant(toggle = false): void {
+  handler?.({ toggle });
 }

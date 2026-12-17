@@ -5,45 +5,57 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { TRIP_ICONS } from "@/lib/icons";
 
 /**
- * Light/Dark theme toggle (revamp kit: faSun / faMoon in the top nav).
- * The choice lives in localStorage and is applied to <html> as both the
- * `.dark` class (existing Tailwind dark: variant hook) and the
- * `data-theme` attribute (kit convention) — the map tiles watch for it.
+ * Light/Dark theme toggle. Syncs across all mounted instances (desktop header,
+ * mobile drawer, /account preferences) via a window custom event and persists
+ * to localStorage("tp-theme").
  */
+
+const THEME_EVENT = "tp-theme-change";
 
 export function applyTheme(theme: "light" | "dark") {
   const el = document.documentElement;
   el.classList.toggle("dark", theme === "dark");
   el.setAttribute("data-theme", theme);
+  try {
+    localStorage.setItem("tp-theme", theme);
+  } catch {
+    /* private mode */
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: theme }));
+  }
 }
 
 export function currentTheme(): "light" | "dark" {
+  if (typeof window === "undefined") return "light";
   try {
     const stored = localStorage.getItem("tp-theme");
     if (stored === "light" || stored === "dark") return stored;
   } catch {
     /* private mode */
   }
+  const attr = document.documentElement.getAttribute("data-theme");
+  if (attr === "light" || attr === "dark") return attr;
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 export default function ThemeToggle({ className = "" }: { className?: string }) {
   const [theme, setTheme] = useState<"light" | "dark">("light");
 
-  // Sync with whatever the no-flash script (or a previous session) applied.
   useEffect(() => {
     setTheme(currentTheme());
+    const onSync = (e: Event) => {
+      const next = (e as CustomEvent).detail;
+      if (next === "light" || next === "dark") setTheme(next);
+    };
+    window.addEventListener(THEME_EVENT, onSync);
+    return () => window.removeEventListener(THEME_EVENT, onSync);
   }, []);
 
   const toggle = () => {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
     applyTheme(next);
-    try {
-      localStorage.setItem("tp-theme", next);
-    } catch {
-      /* private mode */
-    }
   };
 
   return (
@@ -51,10 +63,13 @@ export default function ThemeToggle({ className = "" }: { className?: string }) 
       type="button"
       onClick={toggle}
       aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-      title={theme === "dark" ? "Light mode" : "Dark mode"}
-      className={`flex size-9 cursor-pointer items-center justify-center rounded-full border border-foreground/10 bg-foreground/5 text-foreground/70 transition-colors hover:bg-foreground/10 hover:text-foreground ${className}`}
+      title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      className={`flex size-9 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-secondary/70 text-foreground/80 transition-colors hover:border-accent/40 hover:bg-surface-secondary hover:text-foreground ${className}`}
     >
-      <FontAwesomeIcon icon={theme === "dark" ? TRIP_ICONS.themeLight : TRIP_ICONS.themeDark} className="text-sm" />
+      <FontAwesomeIcon
+        icon={theme === "dark" ? TRIP_ICONS.themeLight : TRIP_ICONS.themeDark}
+        className="text-sm"
+      />
     </button>
   );
 }

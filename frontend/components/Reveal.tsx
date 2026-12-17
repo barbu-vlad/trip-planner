@@ -3,9 +3,10 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
 /**
- * Wraps content in a scroll-triggered reveal: content starts slightly
- * lowered and transparent, then eases into place when it enters the
- * viewport. `delay` (ms) staggers lists of reveals.
+ * Wraps content in a subtle scroll-triggered reveal. Uses a 1% intersection
+ * threshold (so tall cards/tables always trigger), caps stagger delays so
+ * large lists never stay dim, and includes a fallback timer so items inside
+ * tabs or masonry columns are guaranteed to become visible.
  */
 export default function Reveal({
   children,
@@ -17,32 +18,50 @@ export default function Reveal({
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const cappedDelay = Math.min(Math.max(0, delay), 220);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    // Elements already in view on load reveal immediately; the rest reveal
-    // on first intersection. One-shot — we unobserve after revealing.
+    const show = () => el.classList.add("is-visible");
+
+    if (typeof IntersectionObserver === "undefined") {
+      show();
+      return;
+    }
+
     const io = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("is-visible");
+          if (entry.isIntersecting || entry.intersectionRatio > 0) {
+            show();
             io.unobserve(entry.target);
           }
         }
       },
-      { threshold: 0.08, rootMargin: "0px 0px -5% 0px" }
+      { threshold: 0.01, rootMargin: "60px 0px 60px 0px" }
     );
     io.observe(el);
-    return () => io.disconnect();
-  }, []);
+
+    // Fallback: guarantee visibility even when mounted inside tabs or columns
+    // whose layout settles asynchronously.
+    const fallback = window.setTimeout(show, 650 + cappedDelay);
+
+    return () => {
+      io.disconnect();
+      window.clearTimeout(fallback);
+    };
+  }, [cappedDelay]);
 
   return (
     <div
       ref={ref}
       className={`reveal ${className}`}
-      style={delay ? ({ "--reveal-delay": `${delay}ms` } as CSSProperties) : undefined}
+      style={
+        cappedDelay
+          ? ({ "--reveal-delay": `${cappedDelay}ms` } as CSSProperties)
+          : undefined
+      }
     >
       {children}
     </div>
