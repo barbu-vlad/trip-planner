@@ -19,7 +19,6 @@ import { currencySymbol, fmtDate, money } from "@/lib/types";
 import type { Accommodation, Activity, Flight, Transport, ItemAssignment, ItemPayer, AssignedUser } from "@/lib/types";
 import { useRates, convert } from "@/lib/rates";
 import { ChatAssistant } from "@/components/ChatAssistant";
-import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
 import { DateTimeField, TimeOnlyField } from "@/components/DateField";
@@ -534,20 +533,20 @@ export default function CostsPage() {
           </p>
         </div>
         {!editable ? (
-          <span className="glass rounded-full px-3 py-1 text-xs text-muted">
+          <span className="glass rounded-lg px-3 py-1 text-xs text-muted">
             Read-only · sign in as an editor of this trip to edit
           </span>
         ) : (
           <span className="flex items-center gap-2">
             {/* Desktop: no swipe gestures with a mouse — only the click hint.
                 Touch devices get the full tap/swipe legend. */}
-            <span className="glass hidden rounded-full px-3 py-1 text-xs text-muted sm:inline">
+            <span className="glass hidden rounded-lg px-3 py-1 text-xs text-muted sm:inline">
               Click a card to edit
             </span>
-            <span className="glass rounded-full px-3 py-1 text-xs text-muted sm:hidden">
+            <span className="glass rounded-lg px-3 py-1 text-xs text-muted sm:hidden">
               Tap a card to edit · swipe → edit · swipe ← delete
             </span>
-            {slug && <ShareModal slug={slug} />}
+            {/* Share lives in the site header only — no duplicate trigger here. */}
           </span>
         )}
       </div>
@@ -562,6 +561,52 @@ export default function CostsPage() {
           </p>
         )}
       </div>
+
+      {/* Stacked spend proportion bar — how the total splits across the four
+          cost kinds, one segment each, in the category accent colours. */}
+      {totals.total > 0 && (
+        <Reveal>
+          <div className="flex flex-col gap-1.5">
+            <div
+              className="flex h-3 w-full overflow-hidden rounded-full ring-1 ring-inset ring-foreground/10"
+              role="img"
+              aria-label="Spend split by category"
+            >
+              {(
+                [
+                  ["Stays", totals.acc, "var(--cat-stay)"],
+                  ["Flights", totals.fl, "var(--cat-flight)"],
+                  ["Transports", totals.tr, "var(--cat-drive)"],
+                  ["Activities", totals.act, "var(--cat-activity)"],
+                ] as const
+              ).map(([label, v, color]) =>
+                v > 0 ? (
+                  <span
+                    key={label}
+                    title={`${label}: ${fmt(v)}`}
+                    style={{ width: `${(v / totals.total) * 100}%`, backgroundColor: color }}
+                  />
+                ) : null
+              )}
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+              {(
+                [
+                  ["Stays", totals.acc, "var(--cat-stay)"],
+                  ["Flights", totals.fl, "var(--cat-flight)"],
+                  ["Transports", totals.tr, "var(--cat-drive)"],
+                  ["Activities", totals.act, "var(--cat-activity)"],
+                ] as const
+              ).map(([label, v, color]) => (
+                <span key={label} className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full" style={{ backgroundColor: color }} />
+                  {label} <span className="font-mono tabular-nums">{fmt(v)}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        </Reveal>
+      )}
 
       {/* Summary */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -629,19 +674,24 @@ export default function CostsPage() {
               </p>
             ) : (
               <div className="flex flex-col gap-2">
-                {settle.transfers.map((t, i) => (
-                  <div
-                    key={i}
-                    className="flex flex-wrap items-center gap-2 rounded-xl bg-foreground/5 px-3 py-2 text-sm"
-                  >
-                    <span className="font-semibold">{t.from.fullName}</span>
-                    <span className="text-muted">pays</span>
-                    <span className="font-semibold">{t.to.fullName}</span>
-                    <span className="font-display ml-auto text-base font-bold text-accent">
-                      {fmt(t.amount)}
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  Suggested transfers
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {settle.transfers.map((t, i) => (
+                    <span
+                      key={i}
+                      className="inline-flex items-center gap-2 rounded-lg border border-border/70 bg-surface px-3 py-1.5 text-sm shadow-sm"
+                    >
+                      <span className="font-semibold">{t.from.fullName}</span>
+                      <span aria-hidden className="text-muted">→</span>
+                      <span className="font-semibold">{t.to.fullName}</span>
+                      <span className="font-mono font-bold tabular-nums text-accent">
+                        {fmt(t.amount)}
+                      </span>
                     </span>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             )}
             <div className="grid gap-2 sm:grid-cols-2">
@@ -657,10 +707,26 @@ export default function CostsPage() {
                       {r.user.fullName.slice(0, 1).toUpperCase()}
                     </span>
                   )}
-                  <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                  <span className="flex min-w-0 flex-1 flex-col leading-tight gap-1">
                     <span className="truncate text-sm font-semibold">{r.user.fullName}</span>
                     <span className="text-xs text-muted">
                       paid {fmt(r.paid)} · owes {fmt(r.owed)}
+                    </span>
+                    {/* Paid vs owes at a glance — both bars share one scale
+                        (the larger of the two) so lengths are comparable. */}
+                    <span className="flex flex-col gap-0.5" aria-hidden>
+                      <span className="h-1 w-full overflow-hidden rounded-full bg-foreground/8">
+                        <span
+                          className="block h-full rounded-full bg-[oklch(0.6_0.15_150)]"
+                          style={{ width: `${Math.min(100, (r.paid / Math.max(r.paid, r.owed, 1)) * 100)}%` }}
+                        />
+                      </span>
+                      <span className="h-1 w-full overflow-hidden rounded-full bg-foreground/8">
+                        <span
+                          className="block h-full rounded-full bg-[var(--cat-drive)]"
+                          style={{ width: `${Math.min(100, (r.owed / Math.max(r.paid, r.owed, 1)) * 100)}%` }}
+                        />
+                      </span>
                     </span>
                   </span>
                   <span
@@ -714,7 +780,7 @@ export default function CostsPage() {
                   </span>
                   {t.title}
                   <span
-                    className={`ml-2 rounded-full px-2 py-0.5 text-xs ${
+                    className={`ml-2 rounded-sm px-2 py-0.5 text-xs ${
                       activeKind === t.kind ? "" : "bg-foreground/8 text-muted"
                     }`}
                     style={
@@ -933,7 +999,7 @@ function Section({ title, icon, count, total, color, onAdd, canEdit, children }:
               >
                 {icon} {title}
               </span>
-              <span className="shrink-0 rounded-full bg-foreground/8 px-2 py-0.5 text-xs text-muted">
+              <span className="shrink-0 rounded-sm bg-foreground/8 px-2 py-0.5 text-xs text-muted">
                 {count}
               </span>
             </span>
@@ -1154,7 +1220,7 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
           <div className="flex min-w-0 flex-col items-start gap-1">
             <span className="flex flex-wrap items-center gap-1.5">
               {badge && (
-                <span className="w-fit rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium capitalize text-accent">
+                <span className="w-fit rounded-sm bg-accent/10 px-2 py-0.5 text-xs font-medium capitalize text-accent">
                   {badge}
                 </span>
               )}

@@ -1,0 +1,111 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss";
+@import "@heroui/styles";
+
+@theme inline {
+  --font-display: var(--font-instrument-serif), Georgia, serif;
+  --font-sans: var(--font-plus-jakarta-sans), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-secondary: var(--surface-secondary);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-border: var(--border);
+
+  --color-flight: var(--cat-flight);
+  --color-stay: var(--cat-stay);
+  --color-drive: var(--cat-drive);
+  --color-activity: var(--cat-activity);
+  --color-budget: var(--cat-budget);
+}
+
+:root, [data-theme="light"] {
+  /* Warm Cartographic Paper */
+  --background: oklch(0.982 0.006 85);        /* #FAF8F5 */
+  --foreground: oklch(0.205 0.018 195);       /* #112224 */
+  --surface: oklch(1 0 0);                    /* #FFFFFF */
+  --surface-secondary: oklch(0.955 0.012 85); /* #F1EDE6 */
+
+  /* Primary: Deep Fjord Pine */
+  --accent: oklch(0.39 0.085 178);            /* #0B5D51 */
+  --accent-foreground: oklch(0.98 0.01 90);
+  --accent-soft: oklch(0.93 0.03 175);        /* #DCF2EC */
+
+  /* Category Accents */
+  --cat-flight: oklch(0.55 0.17 265);         /* #4F46E5 Indigo */
+  --cat-stay: oklch(0.45 0.095 170);          /* #156B5B Moss Emerald */
+  --cat-drive: oklch(0.64 0.16 42);           /* #D96B43 Terracotta */
+  --cat-activity: oklch(0.61 0.18 26);        /* #E05246 Coral */
+  --cat-budget: oklch(0.54 0.11 148);         /* #3F7D58 Olive Sage */
+
+  --border: oklch(0.89 0.012 85);
+  --radius: 1rem;
+  --field-radius: 0.75rem;
+  --surface-shadow: 0 1px 2px rgba(17, 34, 36, 0.04), 0 8px 24px -4px rgba(17, 34, 36, 0.06);
+}
+
+[data-theme="dark"] {
+  /* Midnight Atlas */
+  --background: oklch(0.16 0.015 210);        /* #0D1619 */
+  --foreground: oklch(0.95 0.01 85);          /* #F2EFE9 */
+  --surface: oklch(0.20 0.018 210);           /* #142126 */
+  --surface-secondary: oklch(0.24 0.02 210);
+
+  --accent: oklch(0.68 0.13 172);             /* #38C9B0 */
+  --accent-foreground: oklch(0.14 0.02 180);
+  --accent-soft: oklch(0.26 0.045 175);
+
+  --cat-flight: oklch(0.68 0.16 265);
+  --cat-stay: oklch(0.68 0.13 172);
+  --cat-drive: oklch(0.72 0.15 45);
+  --cat-activity: oklch(0.70 0.17 28);
+  --cat-budget: oklch(0.68 0.12 148);
+
+  --border: oklch(0.29 0.02 210);
+}
+
+/* Frosted Glass Map HUD Overlays */
+.glass-map-hud {
+  background: color-mix(in oklch, var(--surface) 84%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in oklch, var(--border) 75%, transparent);
+  box-shadow: 0 8px 30px -6px rgba(17, 34, 36, 0.14);
+}
+
+/* Perforated Boarding Pass Divider with Top & Bottom Ticket Notches */
+.boarding-pass-divider {
+  position: relative;
+  border-left: 1.5px dashed var(--border);
+}
+
+.boarding-pass-divider::before,
+.boarding-pass-divider::after {
+  content: "";
+  position: absolute;
+  left: -9px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: var(--background);
+  border: 1px solid var(--border);
+}
+
+.boarding-pass-divider::before {
+  top: -9px;
+}
+
+.boarding-pass-divider::after {
+  bottom: -9px;
+}
+
+/* Subtle Topographic Background Utility */
+.bg-topography {
+  background-image: url("/illustrations/topography-pattern.svg");
+  background-size: 400px 400px;
+  background-repeat: repeat;
+}

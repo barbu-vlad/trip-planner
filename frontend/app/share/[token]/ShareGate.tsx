@@ -256,7 +256,7 @@ export default function ShareGate({ children }: { children: ReactNode }) {
                     key={t.label}
                     href={href}
                     aria-current={active ? "page" : undefined}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm transition-all ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm transition-all ${
                       active
                         ? "bg-accent font-semibold text-accent-foreground shadow-md shadow-accent/25"
                         : "bg-foreground/[0.05] hover:bg-foreground/[0.1] dark:bg-foreground/[0.08]"

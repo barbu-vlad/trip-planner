@@ -4,8 +4,8 @@
   "description": "Interactive itineraries, maps and shared costs for your trips — pick a trip and dive in.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0F766E",
-  "theme_color": "#0F766E",
+  "background_color": "#FAF8F5",
+  "theme_color": "#0B5D51",
   "orientation": "portrait",
   "share_target": {
     "action": "/share-target",

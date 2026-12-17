@@ -8,10 +8,8 @@ import { useTrip } from "@/lib/trip";
 import { useAuth } from "@/lib/auth";
 import { TimelineAccordion } from "@/components/TimelineAccordion";
 import { TimelineBullet, bulletMeta, chipTint, TIMELINE_STYLE } from "@/components/TimelineBullet";
-import EditLink from "@/components/EditLink";
 import { PhotoSlot } from "@/components/PhotoSlot";
 import { ChatAssistant } from "@/components/ChatAssistant";
-import { ShareModal } from "@/components/ShareModal";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { EmptyState } from "@/components/EmptyState";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
@@ -20,9 +18,16 @@ import { useStatusFilter, passesStatusFilter, setStatusFilter } from "@/lib/stat
 import { usePendingFocus, takePendingFocus } from "@/lib/focusBus";
 import Reveal from "@/components/Reveal";
 import { fmtDate, money, tripDateLabel } from "@/lib/types";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import type { IconDefinition } from "@fortawesome/fontawesome-common-types";
+import { TRIP_ICONS } from "@/lib/icons";
 import type { Accommodation, Activity, Flight, Transport } from "@/lib/types";
 import { Icon, type IconName } from "@/components/Icon";
-import { useRouteLegs, fmtDuration, type TravelLeg } from "@/lib/useRouteLegs";
+import { AnimatePresence, motion } from "motion/react";
+import { useRouteLegs, fmtDuration, type TravelLeg, type RouteWaypoint } from "@/lib/useRouteLegs";
+import { setMapLegFocus, setMapItemFocus } from "@/lib/mapFocusBus";
+import ItineraryMapPane from "@/components/ItineraryMapPane";
+import ScrollFade from "@/components/ScrollFade";
 import { orderDayItems } from "@/lib/dayRoute";
 import { useResolvedRoute } from "@/lib/useResolvedRoute";
 
@@ -85,7 +90,7 @@ const TYPE_FILTERS: { kind: EventType; icon: IconName; label: string }[] = [
 ];
 
 const filterChipCls = (active: boolean) =>
-  `inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm transition-all ${
+  `inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm transition-all ${
     active
       ? "bg-accent text-accent-foreground shadow-md shadow-accent/25"
       : "bg-foreground/[0.05] hover:bg-foreground/[0.1] dark:bg-foreground/[0.08] dark:hover:bg-foreground/[0.14]"
@@ -217,6 +222,44 @@ export default function ItineraryPage() {
   // Road distance / driving time between consecutive stops (shared OSRM
   // routing with the map page; empty until loaded or if OSRM is unreachable).
   const { legs, waypoints } = useRouteLegs({ accommodations, activities, transports, loading });
+
+  // The filter row stays on ONE line and scrolls horizontally when it does
+  // not fit — gradient shadows mark whichever side has more chips. (Hooks
+  // live above the early returns below.)
+  const filterRowRef = useRef<HTMLDivElement>(null);
+  const filterContentRef = useRef<HTMLDivElement>(null);
+  const [filterFadeL, setFilterFadeL] = useState(false);
+  const [filterFadeR, setFilterFadeR] = useState(false);
+  const updateFilterFades = () => {
+    const el = filterRowRef.current;
+    if (!el) return;
+    const overflows = el.scrollWidth > el.clientWidth + 4;
+    setFilterFadeL(overflows && el.scrollLeft > 4);
+    setFilterFadeR(overflows && el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+  useEffect(() => {
+    updateFilterFades();
+    // The first measurement can be stale: webfonts swap in a moment later
+    // and chip widths change, and the "Show all" button appears after
+    // filtering. Re-measure after paint + once fonts settle, watch the
+    // CONTENT (its box grows/shrinks with the chips — the scroll container's
+    // own box does not), and on window resize.
+    const t = window.setTimeout(updateFilterFades, 150);
+    document.fonts?.ready.then(() => updateFilterFades()).catch(() => {});
+    window.addEventListener("resize", updateFilterFades);
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(updateFilterFades);
+      if (filterRowRef.current) ro.observe(filterRowRef.current);
+      if (filterContentRef.current) ro.observe(filterContentRef.current);
+    }
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("resize", updateFilterFades);
+      ro?.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (loading || (!trip && tripsLoading))
     return (
@@ -487,6 +530,9 @@ export default function ItineraryPage() {
       id: string;
       node: ReactNode;
       leg: TravelLeg | null;
+      /** Index of this event's waypoint — lets the leg connector above the
+       *  card resolve the drive's exact from/to coordinates. */
+      wpIndex: number | undefined;
       kind: EventType;
       status?: string | null;
       category?: string | null;
@@ -511,6 +557,7 @@ export default function ItineraryPage() {
       id: `event-${i}`,
       node: ev.node,
       leg,
+      wpIndex: wi,
       kind: ev.kind,
       status: ev.status,
       category: ev.category,
@@ -537,12 +584,86 @@ export default function ItineraryPage() {
     return dates.size || 1;
   })();
 
-  const stats: { icon: IconName; label: string; value: number }[] = [
-    { icon: "calendar", label: "Days", value: dayCount },
-    { icon: "bed", label: "Stays", value: accommodations.length },
-    { icon: "car", label: "Transports", value: transports.length },
-    { icon: "pin", label: "Activities", value: activities.length },
-    { icon: "plane", label: "Flights", value: flights.length },
+  // ---------- KPI strip ----------
+  // Six compact cards under the hero. The category ones isolate that
+  // category in the timeline (tap again to show all); legs/budget jump to
+  // the map / ledger pages.
+  const cur = trip?.currency || "RON";
+  const totalKm = legs.reduce((acc, l) => acc + l.km, 0);
+  const totalCost = [...accommodations, ...activities, ...transports, ...flights].reduce(
+    (acc, x) => acc + (Number(x.cost_ron) || 0),
+    0
+  );
+  const staysConfirmed = accommodations.filter((a) => a.plan_status !== "draft").length;
+  const isolateKinds = (kinds: EventType[]) => {
+    setHiddenTypes((prev) => {
+      const all = TYPE_FILTERS.map((t) => t.kind);
+      const alreadyIsolated = all.every((k) =>
+        kinds.includes(k) ? !prev.has(k) : prev.has(k)
+      );
+      return alreadyIsolated
+        ? new Set<EventType>()
+        : new Set(all.filter((k) => !kinds.includes(k)));
+    });
+  };
+  const kpis: {
+    icon: IconDefinition;
+    tint: string;
+    label: string;
+    value: string;
+    sub?: string;
+    href?: string;
+    onClick?: () => void;
+  }[] = [
+    {
+      icon: TRIP_ICONS.itinerary,
+      tint: "var(--cat-flight)",
+      label: "Days",
+      value: String(dayCount),
+      sub: trip ? tripDateLabel(trip) : undefined,
+      onClick: () => {
+        setHiddenTypes(new Set());
+        setStatusFilter("all");
+      },
+    },
+    {
+      icon: TRIP_ICONS.stay,
+      tint: "var(--cat-stay)",
+      label: "Stays",
+      value: String(accommodations.length),
+      sub: `${staysConfirmed} confirmed`,
+      onClick: () => isolateKinds(["checkin", "checkout"]),
+    },
+    {
+      icon: TRIP_ICONS.route,
+      tint: "var(--cat-drive)",
+      label: "Legs",
+      value: String(legs.length),
+      sub: `${Math.round(totalKm).toLocaleString("en-GB")} km`,
+      href: slug ? `/${slug}/map` : undefined,
+    },
+    {
+      icon: TRIP_ICONS.activity,
+      tint: "var(--cat-activity)",
+      label: "Activities",
+      value: String(activities.length),
+      onClick: () => isolateKinds(["activity"]),
+    },
+    {
+      icon: TRIP_ICONS.flight,
+      tint: "var(--cat-flight)",
+      label: "Flights",
+      value: String(flights.length),
+      onClick: () => isolateKinds(["flight"]),
+    },
+    {
+      icon: TRIP_ICONS.costs,
+      tint: "var(--cat-budget)",
+      label: "Budget",
+      value: money(totalCost, cur),
+      sub: "total",
+      href: slug ? `/${slug}/costs` : undefined,
+    },
   ];
 
   // Hero chips come from the trip record; the crew is the list of users
@@ -564,14 +685,24 @@ export default function ItineraryPage() {
   ].filter(Boolean) as { icon: IconName; text: string }[];
 
   return (
-    <div className="flex flex-col gap-8">
+    // Desktop: the whole workspace fills the remaining viewport (header +
+    // main padding = 8rem) with NO global scroll — hero/KPI/filters stay put
+    // and the timeline scrolls inside its own pane. Mobile keeps the normal
+    // page scroll.
+    <div className="flex flex-col gap-8 lg:h-[calc(100vh-8rem)] lg:gap-5 lg:overflow-hidden">
       {/* ---------- Hero ---------- */}
-      <Reveal>
-        <div className="flex flex-col gap-3">
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-accent">
-            {trip ? tripDateLabel(trip) : ""}
+      <Reveal className="lg:shrink-0">
+        <div className="flex flex-col gap-3 lg:gap-2">
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold uppercase tracking-[0.2em] text-accent">
+            <span>{trip ? tripDateLabel(trip) : ""}</span>
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-accent/10 px-2.5 py-0.5 text-[11px] tracking-normal">
+              <FontAwesomeIcon icon={TRIP_ICONS.clock} className="text-[10px]" />
+              {dayCount} {dayCount === 1 ? "day" : "days"}
+            </span>
           </p>
-          <h1 className="font-display text-4xl font-bold leading-tight sm:text-5xl">
+          {/* lg:text-3xl keeps the pinned header slim on short desktops so
+              the timeline pane keeps as much height as possible. */}
+          <h1 className="font-display text-4xl font-bold leading-tight sm:text-5xl lg:text-3xl">
             {trip?.title || "Trip"}{" "}
             {trip?.subtitle && <span className="text-gradient">{trip.subtitle}</span>}
           </h1>
@@ -580,7 +711,7 @@ export default function ItineraryPage() {
               {chips.map((c) => (
                 <span
                   key={c.text}
-                  className="glass inline-flex items-center gap-1.5 rounded-full px-3 py-1"
+                  className="glass inline-flex items-center gap-1.5 rounded-lg px-3 py-1"
                 >
                   <Icon name={c.icon} /> {c.text}
                 </span>
@@ -592,100 +723,150 @@ export default function ItineraryPage() {
               Day-by-day timeline — flights, stays and activities sorted by date.
               Tap a card to expand its photo and details.
             </p>
-            {editable && slug && <ShareModal slug={slug} />}
+            {/* Share lives in the site header only — no duplicate trigger here. */}
           </div>
         </div>
       </Reveal>
 
-      {/* ---------- Stat cards ----------
-          Each card gets a different corner-tint shade (cycled deterministically
-          so the row looks varied without random hydration flicker). */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        {stats.map((s, i) => {
-          const tint = STAT_TINT[s.icon] ?? TIMELINE_STYLE.day.color;
-          return (
-            <Reveal key={s.label} delay={i * 70}>
-              <div
-                className="stat-card group flex items-center gap-3 rounded-3xl p-4 sm:gap-3.5 sm:p-5"
-                style={{ "--orb": tint } as CSSProperties}
+      {/* ---------- KPI strip ----------
+          Compact clickable cards: category KPIs filter the timeline, the
+          rest jump to the map / ledger. */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 lg:shrink-0">
+        {kpis.map((k, i) => {
+          const inner = (
+            <span className="flex min-h-16 w-full min-w-0 items-center justify-start gap-2.5 rounded-xl border border-border/70 bg-surface px-3 py-2 text-left shadow-sm transition-colors hover:border-accent/40">
+              <span
+                className="flex size-8 shrink-0 items-center justify-center rounded-lg"
+                style={{
+                  backgroundColor: `color-mix(in oklab, ${k.tint} 13%, transparent)`,
+                  color: k.tint,
+                }}
               >
-                <span
-                  className="relative flex size-10 shrink-0 items-center justify-center rounded-2xl text-lg ring-1 ring-inset ring-foreground/10 transition-transform duration-300 group-hover:-rotate-3 group-hover:scale-110 sm:size-12 sm:text-xl"
-                  style={{
-                    backgroundColor: `color-mix(in oklab, ${tint} 12%, transparent)`,
-                    color: tint,
-                  }}
-                >
-                  <Icon name={s.icon} />
+                <FontAwesomeIcon icon={k.icon} className="text-xs" />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col items-start leading-tight">
+                <span className="truncate font-mono text-sm font-bold tabular-nums text-foreground">
+                  {k.value}
                 </span>
-                <span className="relative flex flex-col leading-tight">
-                  <span className="font-display text-xl font-bold tracking-tight sm:text-2xl">
-                    {s.value}
-                  </span>
-                  <span className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-                    {s.label}
-                  </span>
+                <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted">
+                  {k.label}
                 </span>
-              </div>
+                <span className="truncate font-mono text-[10px] text-muted/75">{k.sub ?? "\u00a0"}</span>
+              </span>
+            </span>
+          );
+          return (
+            <Reveal key={k.label} delay={i * 60}>
+              {k.href ? (
+                <a href={k.href} className="block h-full min-w-0 text-left no-underline">
+                  {inner}
+                </a>
+              ) : (
+                <button type="button" onClick={k.onClick} className="block h-full w-full min-w-0 cursor-pointer text-left">
+                  {inner}
+                </button>
+              )}
             </Reveal>
           );
         })}
       </div>
 
-      {/* ---------- Type filter ----------
-          One toggle chip per event category; tapping hides/shows that kind
-          of card across the whole timeline. */}
-      <Reveal>
-        <div
-          role="group"
-          aria-label="Filter timeline by type"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {TYPE_FILTERS.map((tf) => {
-            const active = !hiddenTypes.has(tf.kind);
-            return (
-              <button
-                key={tf.kind}
-                type="button"
-                onClick={(e) => {
-                  if (suppressClickRef.current) {
-                    suppressClickRef.current = false;
-                    return;
-                  }
-                  if (e.altKey || e.metaKey || e.ctrlKey) isolateType(tf.kind);
-                  else toggleType(tf.kind);
-                }}
-                {...pressHandlers(tf.kind)}
-                aria-pressed={active}
-                title="Click to toggle · Alt+click (or long-press) to show only this"
-                className={filterChipCls(active)}
-              >
-                <Icon name={tf.icon} /> {tf.label}
-              </button>
-            );
-          })}
-          {hiddenTypes.size > 0 && (
-            <button
-              type="button"
-              onClick={() => setHiddenTypes(new Set())}
-              className="cursor-pointer rounded-full px-3 py-1.5 text-sm font-medium text-accent transition-colors hover:bg-accent/10"
+      {/* ---------- Filters ----------
+          lg+: type chips + status chips share ONE scrollable line with
+          gradient shadows on the overflow side(s). Mobile: the type chips
+          keep the scrollable line, and the draft/confirmed filter becomes a
+          compact select on its own line underneath. */}
+      <Reveal className="lg:shrink-0">
+        <div className="relative">
+          <div
+            ref={filterRowRef}
+            onScroll={updateFilterFades}
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto"
+          >
+            <div ref={filterContentRef} className="flex shrink-0 items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Filter timeline by type"
+              className="flex shrink-0 items-center gap-1.5"
             >
-              Show all
-            </button>
-          )}
+              {TYPE_FILTERS.map((tf) => {
+                const active = !hiddenTypes.has(tf.kind);
+                return (
+                  <button
+                    key={tf.kind}
+                    type="button"
+                    onClick={(e) => {
+                      if (suppressClickRef.current) {
+                        suppressClickRef.current = false;
+                        return;
+                      }
+                      if (e.altKey || e.metaKey || e.ctrlKey) isolateType(tf.kind);
+                      else toggleType(tf.kind);
+                    }}
+                    {...pressHandlers(tf.kind)}
+                    aria-pressed={active}
+                    title="Click to toggle · Alt+click (or long-press) to show only this"
+                    className={`${filterChipCls(active)} shrink-0 lg:gap-1 lg:px-2.5 lg:py-1 lg:text-xs`}
+                  >
+                    <Icon name={tf.icon} /> {tf.label}
+                  </button>
+                );
+              })}
+              {hiddenTypes.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setHiddenTypes(new Set())}
+                  className="shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium text-accent transition-colors hover:bg-accent/10 lg:px-2 lg:py-1 lg:text-xs"
+                >
+                  Show all
+                </button>
+              )}
+            </div>
+            {/* Divider + status chips share the line on lg+; on mobile the
+                status filter becomes the select below. */}
+            <span aria-hidden className="hidden h-5 w-px shrink-0 bg-foreground/15 lg:block" />
+            {/* shrink-0 keeps the status group at its content width inside
+                the scroll row, so its chips never wrap onto a second line. */}
+            <div className="hidden shrink-0 lg:block">
+              <StatusFilterChips
+                chipClassName="lg:px-2.5 lg:py-1 lg:text-xs"
+              />
+            </div>
+            </div>
+          </div>
+          <div
+            aria-hidden
+            className={`scroll-fade-left ${filterFadeL ? "opacity-100" : "opacity-0"}`}
+          />
+          <div
+            aria-hidden
+            className={`scroll-fade-right ${filterFadeR ? "opacity-100" : "opacity-0"}`}
+          />
+        </div>
+        {/* Mobile: draft/confirmed as the same chip buttons as desktop, on
+            their own line under the type filters (the select variant looked
+            out of place). */}
+        <div className="mt-1.5 lg:hidden">
+          <StatusFilterChips />
         </div>
       </Reveal>
 
-      {/* ---------- Status filter (draft / confirmed) — global store ---------- */}
-      <Reveal>
-        <StatusFilterChips className="-mt-4" />
-      </Reveal>
+      {/* ---------- Split-screen workspace ----------
+          Desktop: the two panes fill the remaining viewport height —
+          internally scrolling timeline on the left (hidden scrollbar + scroll
+          shadows), edge-to-edge map on the right. Flex (not grid): a grid row
+          would grow to content height and the panes would overflow instead of
+          scrolling. Mobile/tablet: timeline only, normal page scroll. */}
+      <div className="lg:flex lg:min-h-0 lg:flex-1 lg:gap-6">
+      <ScrollFade className="lg:h-full lg:min-w-0 lg:flex-1">
 
       {/* ---------- Timeline ----------
           One section per day. The date pill is a direct child of the section
-          and `sticky`, so it pins under the site header while that day's
-          events scroll past; the pulse node marks the day on the rail. */}
-      <div className="relative ml-1 flex flex-col border-l-2 border-foreground/10">
+          and `sticky`, so it pins to the top of the scrolling pane while that
+          day's events scroll past; the pulse node marks the day on the rail. */}
+      {/* lg:ml-6 keeps the 30px timeline bullets (they hang ~20px left of the
+          rail) inside the scrolling pane instead of clipping at its edge. */}
+      <div className="relative ml-1 flex flex-col border-l-2 border-foreground/10 lg:ml-6 lg:pb-6 lg:pr-1">
         {/* Gradient rail: a thin strip laid over the container's left border */}
         <span
           aria-hidden
@@ -696,21 +877,36 @@ export default function ItineraryPage() {
             {/* Day node on the rail — calendar bullet, like the timeline
                 reference's version markers. */}
             <TimelineBullet kind="day" className="top-[26px]" />
-            <h2 className="glass sticky top-[74px] z-10 ml-6 mt-6 inline-flex w-fit items-center gap-2 rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-foreground/80 shadow-sm">
+            <h2 className="glass sticky top-[74px] z-10 ml-6 mt-6 inline-flex w-fit items-center gap-2 rounded-lg px-4 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-foreground/80 shadow-sm lg:top-2">
               {day.label}
-              <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-accent">
+              <span className="rounded-sm bg-accent/12 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-accent">
                 {day.events.length} {day.events.length === 1 ? "item" : "items"}
               </span>
             </h2>
+            <AnimatePresence mode="popLayout">
             {day.events.map((ev) => {
               return (
-                <div
+                <motion.div
                   key={ev.id}
+                  layout
+                  initial={{ y: 10, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ opacity: 0, transition: { duration: 0.15 } }}
+                  transition={{ type: "spring", stiffness: 380, damping: 32 }}
                   id={ev.entity && ev.itemId != null ? `item-${ev.entity}:${ev.itemId}` : undefined}
                 >
-                  {/* Driving connector between the previous stop and this card
-                      (road distance + estimated time, same OSRM data as the map) */}
-                  {ev.leg && (
+                  {/* OSRM road-trip card between the previous stop and this
+                      one: route string + one-tap links into Google/Apple/Waze
+                      (same OSRM data as the map). */}
+                  {ev.leg && ev.wpIndex != null && waypoints[ev.wpIndex - 1] && waypoints[ev.wpIndex] ? (
+                    <Reveal className="relative pl-6 pt-2">
+                      <span
+                        aria-hidden
+                        className="absolute -left-[5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-foreground/20"
+                      />
+                      <LegCard leg={ev.leg} from={waypoints[ev.wpIndex - 1]} to={waypoints[ev.wpIndex]} />
+                    </Reveal>
+                  ) : ev.leg ? (
                     <Reveal className="relative ml-6 flex items-center gap-1.5 pl-6 pt-1 text-xs text-muted">
                       <span
                         aria-hidden
@@ -721,7 +917,7 @@ export default function ItineraryPage() {
                         {Math.round(ev.leg.km)} km · ~{fmtDuration(ev.leg.minutes)} drive
                       </span>
                     </Reveal>
-                  )}
+                  ) : null}
                   <Reveal className="relative py-2 pl-6">
                     {/* Category bullet on the rail — icon + tint = entry type;
                         amber outline when the item is still a draft. */}
@@ -733,9 +929,10 @@ export default function ItineraryPage() {
                     />
                     {ev.node}
                   </Reveal>
-                </div>
+                </motion.div>
               );
             })}
+            </AnimatePresence>
           </section>
         ))}
         {days.length === 0 && (
@@ -759,9 +956,63 @@ export default function ItineraryPage() {
           </Reveal>
         )}
       </div>
+      </ScrollFade>
+
+      {/* Right pane — full-height trip map filling the workspace row. */}
+      <div className="hidden lg:block lg:h-full lg:min-w-0 lg:flex-1">
+        <div className="h-full overflow-hidden rounded-2xl border border-border/70 shadow-sm">
+          <ItineraryMapPane />
+        </div>
+      </div>
+      </div>
 
       {/* Floating booking assistant (editors only — checks permissions itself). */}
       <ChatAssistant onChanged={refresh} />
+    </div>
+  );
+}
+
+/** OSRM road-trip card: one driving leg between two waypoints, with the
+ *  route string and one-tap hand-off into Google / Apple / Waze. Hovering it
+ *  highlights the matching polyline on the split-screen map (map-focus bus). */
+function LegCard({ leg, from, to }: { leg: TravelLeg; from: RouteWaypoint; to: RouteWaypoint }) {
+  const gmaps = `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lng}&destination=${to.lat},${to.lng}&travelmode=driving`;
+  const apple = `https://maps.apple.com/?saddr=${from.lat},${from.lng}&daddr=${to.lat},${to.lng}&dirflg=d`;
+  const waze = `https://www.waze.com/ul?ll=${to.lat},${to.lng}&navigate=yes`;
+  const btn =
+    "inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-surface text-[11px] text-muted no-underline transition-colors hover:border-accent/40 hover:text-accent";
+  return (
+    <div
+      className="rounded-xl border border-border/75 bg-surface px-3 py-2 shadow-sm transition-all hover:shadow-md"
+      style={{ borderLeft: "4px solid var(--cat-drive)" }}
+      onMouseEnter={() =>
+        setMapLegFocus({ fromLat: from.lat, fromLng: from.lng, toLat: to.lat, toLng: to.lng, fromLabel: from.name, toLabel: to.name })
+      }
+      onMouseLeave={() => setMapLegFocus(null)}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0 text-xs">
+          <span className="font-semibold">Road trip</span>
+          <span className="text-muted"> · </span>
+          <span className="text-muted">
+            {leg.from} → {leg.to}
+          </span>
+          <div className="mt-0.5 tabular-nums text-muted">
+            {Math.round(leg.km)} km · ~{fmtDuration(leg.minutes)} drive
+          </div>
+        </div>
+        <div className="flex shrink-0 gap-1">
+          <a href={gmaps} target="_blank" rel="noreferrer" title="Open in Google Maps" aria-label="Open in Google Maps" className={btn}>
+            <Icon name="pin" />
+          </a>
+          <a href={apple} target="_blank" rel="noreferrer" title="Open in Apple Maps" aria-label="Open in Apple Maps" className={btn}>
+            <Icon name="apple" />
+          </a>
+          <a href={waze} target="_blank" rel="noreferrer" title="Navigate with Waze" aria-label="Navigate with Waze" className={btn}>
+            <Icon name="waze" />
+          </a>
+        </div>
+      </div>
     </div>
   );
 }
@@ -791,6 +1042,56 @@ function zoneCity(tz?: string | null): string | null {
   const i = tz.lastIndexOf("/");
   const city = (i >= 0 ? tz.slice(i + 1) : tz).replace(/_/g, " ").trim();
   return city || null;
+}
+
+/** UTC offset of a time zone at a given instant, in minutes. */
+function tzOffsetMinutes(tz: string, instantMs: number): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hour12: false,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(new Date(instantMs));
+  const get = (t: string) =>
+    Number(parts.find((p) => p.type === t)?.value ?? 0);
+  const asUTC = Date.UTC(
+    get("year"),
+    get("month") - 1,
+    get("day"),
+    get("hour") % 24,
+    get("minute"),
+    get("second")
+  );
+  return Math.round((asUTC - instantMs) / 60_000);
+}
+
+/** Flight duration in minutes: the printed duration when present, else
+ *  derived from the departure/arrival wall-clock times + their time zones
+ *  (so the boarding pass always shows how long the flight is). */
+function flightDurationMin(f: Flight): number | null {
+  if (f.duration_min && f.duration_min > 0) return f.duration_min;
+  const dep = f.dep_time && f.dep_time !== "-" ? f.dep_time.slice(11, 16) : null;
+  const arr = f.arr_time && f.arr_time !== "-" ? f.arr_time.slice(11, 16) : null;
+  if (!dep || !arr || !f.flight_date) return null;
+  const arrDate = f.arr_date || f.flight_date;
+  const naiveDep = Date.parse(`${f.flight_date}T${dep}:00Z`);
+  const naiveArr = Date.parse(`${arrDate}T${arr}:00Z`);
+  if (Number.isNaN(naiveDep) || Number.isNaN(naiveArr)) return null;
+  let depInstant = naiveDep;
+  let arrInstant = naiveArr;
+  // Two passes so DST offsets are evaluated at the corrected instants.
+  for (let i = 0; i < 2; i++) {
+    const depOff = f.dep_tz ? tzOffsetMinutes(f.dep_tz, depInstant) : 0;
+    const arrOff = f.arr_tz ? tzOffsetMinutes(f.arr_tz, arrInstant) : 0;
+    depInstant = naiveDep - depOff * 60_000;
+    arrInstant = naiveArr - arrOff * 60_000;
+  }
+  const mins = Math.round((arrInstant - depInstant) / 60_000);
+  return mins > 0 && mins < 60 * 36 ? mins : null;
 }
 
 const updatedLabel = (by?: string | null, at?: string | null) =>
@@ -856,10 +1157,11 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
   const hasLive = Boolean(depAct || arrAct || showDepEst || showArrEst);
   // Flight time in hh:mm (the confirmation's printed duration is already
   // time-zone aware) and the arrival-day shift for overnight legs.
-  const durationLabel =
-    f.duration_min && f.duration_min > 0
-      ? `${String(Math.floor(f.duration_min / 60)).padStart(2, "0")}:${String(f.duration_min % 60).padStart(2, "0")}`
-      : null;
+  // Printed duration when available, else derived from dep/arr times + tz.
+  const durationMin = flightDurationMin(f);
+  const durationLabel = durationMin
+    ? `${String(Math.floor(durationMin / 60)).padStart(2, "0")}:${String(durationMin % 60).padStart(2, "0")}`
+    : null;
   const arrPlus = (() => {
     if (!f.arr_date || !f.flight_date) return null;
     const d = Math.round(
@@ -878,98 +1180,170 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
     f.arr_gate && `Arr. gate ${f.arr_gate}`,
     f.arr_baggage && `Baggage ${f.arr_baggage}`,
   ].filter(Boolean);
+  // Big-ticket IATA codes when the route names two airports ("OTP-EDI").
+  const routeCodes = (() => {
+    const m = f.route?.match(/([A-Za-z]{3})\s*[-–—→>]+\s*([A-Za-z]{3})/);
+    return m ? [m[1].toUpperCase(), m[2].toUpperCase()] : null;
+  })();
+  const resolvedRoute = useResolvedRoute(f.route);
+  const [refCopied, setRefCopied] = useState(false);
+  const copyRef = async () => {
+    if (!f.booking_ref) return;
+    try {
+      await navigator.clipboard.writeText(f.booking_ref);
+      setRefCopied(true);
+      setTimeout(() => setRefCopied(false), 1500);
+    } catch {
+      /* clipboard blocked — the ref stays selectable */
+    }
+  };
+  const passengerCount = f.assignments?.length || trip?.assigned_users?.length || 0;
+  const stripe = accent ?? TIMELINE_STYLE.flight.color;
+  // The whole boarding pass is the edit affordance now (the separate Edit
+  // pill is gone): click/tap/Enter anywhere on the card opens the editor.
+  // Inner controls (status select, copy-ref) stop propagation themselves.
+  const openEditor = () => {
+    if (editHref) window.location.assign(editHref);
+  };
   return (
     <Card
-      className="tl-card group overflow-hidden"
-      // Hairline border in the timeline bullet's colour.
-      style={
-        accent
+      className={`tl-card group overflow-hidden ${editHref ? "cursor-pointer" : ""}`}
+      // 4px category stripe on the left, hairline border in the bullet colour.
+      style={{
+        ...(accent
           ? { border: `1px solid color-mix(in srgb, ${accent} 45%, transparent)` }
+          : {}),
+        borderLeft: `4px solid ${stripe}`,
+      }}
+      onClick={editHref ? openEditor : undefined}
+      onKeyDown={
+        editHref
+          ? (e: React.KeyboardEvent) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                openEditor();
+              }
+            }
           : undefined
       }
+      role={editHref ? "link" : undefined}
+      tabIndex={editHref ? 0 : undefined}
+      aria-label={editHref ? `Edit flight ${f.code}` : undefined}
     >
-      {/* Category label — text-only Chip tinted in the flight colour; the
-          plane icon lives on the timeline bullet (no duplication). */}
-      <div className="mb-2">
-        <Chip
-          size="sm"
-          variant="soft"
-          className={accent ? "border" : undefined}
-          style={accent ? chipTint(accent) : undefined}
-        >
-          Flight
-        </Chip>
+      <div className="sm:grid sm:grid-cols-12">
+        {/* ── Left ticket stub: flight identity, route, times ── */}
+        <div className="flex flex-col gap-1.5 p-4 sm:col-span-7 sm:p-5">
+          <div className="text-xs font-semibold uppercase tracking-wider text-muted">
+            Flight {f.code}
+            {f.airline ? <span className="normal-case tracking-normal"> · {f.airline}</span> : null}
+          </div>
+          {routeCodes ? (
+            <div className="flex items-center gap-2.5 font-mono text-2xl font-bold tracking-tight tabular-nums">
+              <span>{routeCodes[0]}</span>
+              <FontAwesomeIcon
+                icon={TRIP_ICONS.arrowRight}
+                className="text-sm opacity-70"
+                style={{ color: stripe }}
+              />
+              <span>{routeCodes[1]}</span>
+            </div>
+          ) : null}
+          {/* Full airport names when they can be resolved ("Edinburgh Airport
+              (EDI) → …"), falling back to the raw route text. */}
+          <p className={`text-sm text-muted ${routeCodes ? "" : "font-semibold"}`}>
+            {resolvedRoute ?? f.route}
+          </p>
+          <p className="text-sm tabular-nums">
+            {dep ? `dep ${dep}${depZone ? ` ${depZone}` : ""}${depCity ? ` (${depCity})` : ""}` : ""}
+            {dep && arr ? " · " : ""}
+            {arr ? `arr ${arr}${arrZone ? ` ${arrZone}` : ""}${arrCity ? ` (${arrCity})` : ""}${arrPlus ? ` (+${arrPlus})` : ""}` : ""}
+            {!dep && !arr && !f.dep_sched && !f.arr_sched ? "times TBC" : ""}
+            {!dep && !arr && (f.dep_sched || f.arr_sched)
+              ? `${schedDep ? `dep ${schedDep}` : ""}${schedDep && schedArr ? " · " : ""}${schedArr ? `arr ${schedArr}` : ""}`
+              : ""}
+            {durationLabel ? (
+              <span className="ml-2 inline-flex items-center gap-1 rounded-sm bg-foreground/6 px-2 py-0.5 text-xs font-medium tabular-nums text-foreground/80">
+                <Icon name="stopwatch" className="text-[10px] opacity-70" />
+                {durationLabel}
+              </span>
+            ) : null}
+          </p>
+          {hasLive && (
+            <p className="text-sm text-muted">
+              {(depAct || arrAct ? "actual" : "estimated") + ": "}
+              {[
+                depAct && `dep ${depAct}`,
+                arrAct && `arr ${arrAct}`,
+                !depAct && showDepEst && `dep ${depEst}`,
+                !arrAct && showArrEst && `arr ${arrEst}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
+          {logistics.length > 0 && (
+            <p className="text-xs text-muted">{logistics.join(" · ")}</p>
+          )}
+          {f.schedule_note && (
+            <p className="mt-1 rounded-md bg-warning/10 px-2 py-1 text-xs text-warning">
+              <Icon name="warning" className="mr-1" /> {f.schedule_note}
+            </p>
+          )}
+          {f.notes && <p className="text-xs text-muted">{f.notes}</p>}
+          {f.last_checked && (
+            <p className="text-[11px] text-muted/70">
+              status checked{" "}
+              {new Date(f.last_checked).toLocaleString("en-GB", {
+                day: "numeric",
+                month: "short",
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </p>
+          )}
+        </div>
+
+        {/* ── Right ticket stub, perforated divider: status, money, ref ── */}
+        <div className="boarding-pass-divider mt-3 flex flex-col justify-between gap-3 bg-surface-secondary/40 p-4 sm:col-span-5 sm:mt-0 sm:p-5">
+          <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+            <StatusSelect status={f.plan_status} onChange={onStatusChange} ariaLabel="Flight status" />
+            <FlightStatusChip flight={f} />
+            {/* No Edit pill here — the whole card opens the editor on click. */}
+          </div>
+          <div className="space-y-1 text-xs sm:text-right">
+            <p className="text-sm font-semibold tabular-nums">{money(f.cost_ron, cur)}</p>
+            {passengerCount > 0 && (
+              <p className="flex items-center gap-1.5 sm:justify-end">
+                <Icon name="users" className="opacity-60" />
+                <span>
+                  {passengerCount} passenger{passengerCount === 1 ? "" : "s"}
+                </span>
+              </p>
+            )}
+            {f.booking_ref && (
+              <button
+                type="button"
+                // Don't bubble into the card's click-to-edit.
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void copyRef();
+                }}
+                title="Copy booking reference"
+                className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-foreground/6"
+              >
+                <span>
+                  Booking ref:{" "}
+                  <span className="font-mono font-semibold">{f.booking_ref}</span>
+                </span>
+                <FontAwesomeIcon
+                  icon={refCopied ? TRIP_ICONS.confirmed : TRIP_ICONS.copy}
+                  className={`text-[10px] ${refCopied ? "text-success" : "opacity-50"}`}
+                />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-display text-base font-semibold">{f.code}</span>
-        <span className="flex flex-wrap items-center justify-end gap-1.5">
-          <StatusSelect status={f.plan_status} onChange={onStatusChange} ariaLabel="Flight status" />
-          <FlightStatusChip flight={f} />
-          <Chip size="sm" color="accent" variant="soft">
-            {f.airline}
-          </Chip>
-          {editHref && <EditLink href={editHref} />}
-        </span>
-      </div>
-      {/* Full airport names when they can be resolved ("Edinburgh Airport
-          (EDI) → …"), falling back to the raw route text. */}
-      <p className="mt-1 text-sm text-muted">{useResolvedRoute(f.route) ?? f.route}</p>
-      <p className="text-sm">
-        {dep ? `dep ${dep}${depZone ? ` ${depZone}` : ""}${depCity ? ` (${depCity})` : ""}` : ""}
-        {dep && arr ? " · " : ""}
-        {arr ? `arr ${arr}${arrZone ? ` ${arrZone}` : ""}${arrCity ? ` (${arrCity})` : ""}${arrPlus ? ` (+${arrPlus})` : ""}` : ""}
-        {!dep && !arr && !f.dep_sched && !f.arr_sched ? "times TBC" : ""}
-        {!dep && !arr && (f.dep_sched || f.arr_sched)
-          ? `${schedDep ? `dep ${schedDep}` : ""}${schedDep && schedArr ? " · " : ""}${schedArr ? `arr ${schedArr}` : ""}`
-          : ""}
-        {durationLabel ? (
-          <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-foreground/6 px-2 py-0.5 text-xs font-medium tabular-nums text-foreground/80">
-            <Icon name="stopwatch" className="text-[10px] opacity-70" />
-            {durationLabel}
-          </span>
-        ) : null}
-      </p>
-      {hasLive && (
-        <p className="text-sm text-muted">
-          {(depAct || arrAct ? "actual" : "estimated") + ": "}
-          {[
-            depAct && `dep ${depAct}`,
-            arrAct && `arr ${arrAct}`,
-            !depAct && showDepEst && `dep ${depEst}`,
-            !arrAct && showArrEst && `arr ${arrEst}`,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-      )}
-      {logistics.length > 0 && (
-        <p className="text-xs text-muted">{logistics.join(" · ")}</p>
-      )}
-      {f.schedule_note && (
-        <p className="mt-1 rounded-md bg-warning/10 px-2 py-1 text-xs text-warning">
-          <Icon name="warning" className="mr-1" /> {f.schedule_note}
-        </p>
-      )}
-      <p className="text-sm font-semibold">
-        {money(f.cost_ron, cur)}
-        {(() => {
-          const n = f.assignments?.length || trip?.assigned_users?.length || 0;
-          return n > 0 ? ` (${n} person${n === 1 ? "" : "s"})` : "";
-        })()}
-        {f.booking_ref ? ` · ref ${f.booking_ref}` : ""}
-      </p>
-      {f.notes && <p className="text-xs text-muted">{f.notes}</p>}
-      {f.last_checked && (
-        <p className="mt-1 text-[11px] text-muted/70">
-          status checked{" "}
-          {new Date(f.last_checked).toLocaleString("en-GB", {
-            day: "numeric",
-            month: "short",
-            hour: "2-digit",
-            minute: "2-digit",
-          })}
-        </p>
-      )}
     </Card>
   );
 }
@@ -978,6 +1352,22 @@ function CheckOutCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: 
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
+    // Hovering the card pulses this stay's pin on the split-screen map and
+    // shows its name in a label beside the pin.
+    <div
+      onMouseEnter={() =>
+        a.lat != null &&
+        a.lng != null &&
+        setMapItemFocus({
+          entity: "accommodations",
+          id: a.id,
+          lat: a.lat,
+          lng: a.lng,
+          label: a.name,
+        })
+      }
+      onMouseLeave={() => setMapItemFocus(null)}
+    >
     <TimelineAccordion
       accent={accent}
       category={{ label: "Check out" }}
@@ -1006,6 +1396,7 @@ function CheckOutCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: 
       {a.notes && <p className="mt-1 text-sm">{a.notes}</p>}
       {a.details && <p className="mt-1 text-sm text-muted">{a.details}</p>}
     </TimelineAccordion>
+    </div>
   );
 }
 
@@ -1013,6 +1404,22 @@ function CheckInCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
+    // Hovering the card pulses this stay's pin on the split-screen map and
+    // shows its name in a label beside the pin.
+    <div
+      onMouseEnter={() =>
+        a.lat != null &&
+        a.lng != null &&
+        setMapItemFocus({
+          entity: "accommodations",
+          id: a.id,
+          lat: a.lat,
+          lng: a.lng,
+          label: a.name,
+        })
+      }
+      onMouseLeave={() => setMapItemFocus(null)}
+    >
     <TimelineAccordion
       accent={accent}
       category={{ label: "Check in" }}
@@ -1052,6 +1459,7 @@ function CheckInCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: {
         </a>
       )}
     </TimelineAccordion>
+    </div>
   );
 }
 
@@ -1073,6 +1481,22 @@ function ActivityCard({
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
+    // Hovering the card pulses this activity's pin on the split-screen map
+    // and shows its name in a label beside the pin.
+    <div
+      onMouseEnter={() =>
+        act.lat != null &&
+        act.lng != null &&
+        setMapItemFocus({
+          entity: "activities",
+          id: act.id,
+          lat: act.lat,
+          lng: act.lng,
+          label: act.title,
+        })
+      }
+      onMouseLeave={() => setMapItemFocus(null)}
+    >
     <TimelineAccordion
       accent={accent}
       category={{ label: act.category || "activity" }}
@@ -1122,6 +1546,7 @@ function ActivityCard({
         )}
       </div>
     </TimelineAccordion>
+    </div>
   );
 }
 function TransportCard({ transport: t, editHref, onStatusChange, accent }: { transport: Transport; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string }) {

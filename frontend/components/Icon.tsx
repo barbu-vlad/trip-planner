@@ -38,6 +38,7 @@ import {
   faImage,
   faCamera,
 } from "@fortawesome/free-solid-svg-icons";
+import { faApple, faWaze } from "@fortawesome/free-brands-svg-icons";
 
 /**
  * Central icon registry — every UI icon in the app comes from here, so the
@@ -82,6 +83,8 @@ export const ICONS = {
   image: faImage, // 🖼 photo placeholder / add photo
   camera: faCamera, // 📷 take a photo
   external: faUpRightFromSquare, //  open external link
+  apple: faApple, //  Apple Maps direction links
+  waze: faWaze, //  Waze navigation links
 } satisfies Record<string, IconDefinition>;
 
 export type IconName = keyof typeof ICONS;

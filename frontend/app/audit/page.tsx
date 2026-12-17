@@ -129,7 +129,19 @@ export default function AuditPage() {
       )}
 
       {groups.length === 0 && !error && (
-        <p className="text-sm text-muted">Nothing recorded yet.</p>
+        <div className="glass flex flex-col items-center gap-3 rounded-2xl p-10 text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/illustrations/empty-audit.svg"
+            alt=""
+            className="h-28 w-auto opacity-90"
+          />
+          <p className="font-semibold">Nothing recorded yet</p>
+          <p className="max-w-sm text-sm text-muted">
+            Every sign-in, edit and deletion lands here as it happens — check
+            back after some activity.
+          </p>
+        </div>
       )}
 
       {groups.map(([username, list], gi) => (
@@ -227,7 +239,7 @@ function UserAccordion({ username, entries }: { username: string; entries: Audit
                           {e.entity_id ? ` #${e.entity_id}` : ""}
                         </code>
                       )}
-                      <span className="text-xs tabular-nums text-muted">
+                      <span className="font-mono text-xs tabular-nums text-muted">
                         {fmtWhen(e.created_at)}
                       </span>
                     </li>

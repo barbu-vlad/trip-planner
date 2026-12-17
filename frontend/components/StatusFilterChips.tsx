@@ -19,13 +19,20 @@ const OPTIONS: { value: StatusFilter; label: string }[] = [
 ];
 
 const chipCls = (active: boolean) =>
-  `inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm whitespace-nowrap transition-all ${
+  `inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm whitespace-nowrap transition-all ${
     active
       ? "bg-accent text-accent-foreground shadow-md shadow-accent/25"
       : "bg-foreground/[0.05] hover:bg-foreground/[0.1] dark:bg-foreground/[0.08] dark:hover:bg-foreground/[0.14]"
   }`;
 
-export function StatusFilterChips({ className = "" }: { className?: string }) {
+export function StatusFilterChips({
+  className = "",
+  chipClassName = "",
+}: {
+  className?: string;
+  /** Extra classes for each chip (e.g. a compact size on small desktops). */
+  chipClassName?: string;
+}) {
   const active = useStatusFilter();
   return (
     <div
@@ -39,7 +46,7 @@ export function StatusFilterChips({ className = "" }: { className?: string }) {
           type="button"
           onClick={() => setStatusFilter(o.value)}
           aria-pressed={active === o.value}
-          className={chipCls(active === o.value)}
+          className={`${chipCls(active === o.value)} ${chipClassName}`}
         >
           {o.label}
         </button>

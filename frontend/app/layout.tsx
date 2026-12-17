@@ -1,13 +1,30 @@
 import type { Metadata, Viewport } from "next";
-import { Roboto, Roboto_Flex } from "next/font/google";
+import { Instrument_Serif, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import Shell from "../components/Shell";
 import AuroraBackground from "../components/AuroraBackground";
+import MotionProvider from "../components/MotionProvider";
 
-/* Material 3 typography: Roboto for body/UI text, Roboto Flex as the public
-   stand-in for Google Sans on display headings. */
-const roboto = Roboto({ subsets: ["latin"], weight: ["400", "500", "700"] });
-const robotoFlex = Roboto_Flex({ subsets: ["latin"], variable: "--font-roboto-flex" });
+/* 2026 editorial type system (revamp kit v2):
+   - Instrument Serif  → destination titles & landing headlines (--font-display)
+   - Plus Jakarta Sans → UI labels, nav pills, card body (--font-sans)
+   - JetBrains Mono    → IATA codes, booking refs, OSRM telemetry, amounts */
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: "400",
+  style: ["normal", "italic"],
+  variable: "--font-instrument-serif",
+});
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-plus-jakarta-sans",
+});
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-jetbrains-mono",
+});
 
 /* Absolute URLs for OG/Twitter crawlers — override NEXT_PUBLIC_APP_URL in
    production so share previews resolve outside localhost. */
@@ -24,10 +41,11 @@ export const metadata: Metadata = {
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [
+      { url: "/brand/favicon.svg", type: "image/svg+xml" },
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
     ],
-    apple: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+    apple: [{ url: "/brand/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
   openGraph: {
     type: "website",
@@ -35,14 +53,14 @@ export const metadata: Metadata = {
     title: "Trip Planner",
     description:
       "Interactive itineraries, maps and shared costs for your trips — pick a trip and dive in.",
-    images: [{ url: "/icons/icon-512.png", width: 512, height: 512, alt: "Trip Planner" }],
+    images: [{ url: "/brand/og-image.png", width: 1200, height: 630, alt: "Trip Planner" }],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title: "Trip Planner",
     description:
       "Interactive itineraries, maps and shared costs for your trips — pick a trip and dive in.",
-    images: ["/icons/icon-512.png"],
+    images: ["/brand/og-image.png"],
   },
   appleWebApp: {
     capable: true,
@@ -52,7 +70,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0F766E",
+  themeColor: "#0B5D51",
   width: "device-width",
   initialScale: 1,
   maximumScale: 5,
@@ -62,17 +80,25 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
-        <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+        <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg" />
+        <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
+        {/* Apply the saved theme before first paint — no light-mode flash. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var t=localStorage.getItem("tp-theme");if(t!=="light"&&t!=="dark")t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";if(t==="dark")document.documentElement.classList.add("dark");document.documentElement.setAttribute("data-theme",t);}catch(e){}`,
+          }}
+        />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="mobile-web-app-capable" content="yes" />
       </head>
       <body
-        className={`${roboto.className} ${robotoFlex.variable} min-h-screen bg-background text-foreground antialiased`}
+        className={`${jakarta.className} ${instrumentSerif.variable} ${jetbrainsMono.variable} min-h-screen bg-background font-sans text-foreground antialiased`}
       >
-        <AuroraBackground />
-        <Shell>{children}</Shell>
-        <ServiceWorkerRegistrar />
+        <MotionProvider>
+          <AuroraBackground />
+          <Shell>{children}</Shell>
+          <ServiceWorkerRegistrar />
+        </MotionProvider>
       </body>
     </html>
   );

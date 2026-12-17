@@ -65,10 +65,15 @@ export function TimelineAccordion({
       // `p-0! gap-0!` cancels HeroUI's default `.card { p-4; gap-3 }` — the
       // layouts below own their padding, so the card isn't double-padded.
       className="tl-card group cursor-pointer overflow-hidden p-0! gap-0!"
-      // Hairline border in the category colour when an accent is given.
+      // Hairline border in the category colour + a 4px left accent stripe
+      // (the card archetypes of the 2026 kit: flight / stay / drive / activity
+      // each announce their category at a glance).
       style={
         accent
-          ? { border: `1px solid color-mix(in srgb, ${accent} 45%, transparent)` }
+          ? {
+              border: `1px solid color-mix(in srgb, ${accent} 45%, transparent)`,
+              borderLeft: `4px solid ${accent}`,
+            }
           : undefined
       }
       // The whole card surface toggles the panel; the inner button only
@@ -83,7 +88,7 @@ export function TimelineAccordion({
             size="sm"
             variant="soft"
             style={accent ? chipTint(accent) : undefined}
-            className={accent ? "border" : undefined}
+            className={`rounded-lg ${accent ? "border" : ""}`}
           >
             {capLabel(category.label)}
           </Chip>
@@ -127,12 +132,13 @@ export function TimelineAccordion({
                 </span>
                 <span className="mt-0.5">{chevron}</span>
               </button>
-              {(chips || editHref) && (
+              {/* Edit moved into the expanded content — the collapsed card
+                  stays clean (chips only). */}
+              {chips && (
                 <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
                   <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                     {chips}
                   </span>
-                  {editHref && <EditLink href={editHref} className="shrink-0" />}
                 </div>
               )}
             </div>
@@ -152,28 +158,13 @@ export function TimelineAccordion({
                   image || photoSlot ? "px-2 py-1.5" : "px-3 py-3"
                 }`}
               >
-                {(image || photoSlot) && (
-                  <span className="h-[4.5rem] w-28 shrink-0 overflow-hidden rounded-xl ring-1 ring-foreground/10">
-                    {image ? (
-                      <AssetImage
-                        src={image}
-                        alt=""
-                        width={112}
-                        height={72}
-                        className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-110"
-                      />
-                    ) : (
-                      photoSlot
-                    )}
-                  </span>
-                )}
                 <span className="min-w-0 flex-1">
                   {category && (
                     <Chip
                       size="sm"
                       variant="soft"
                       style={accent ? chipTint(accent) : undefined}
-                      className={`mb-1 ${accent ? "border" : ""}`}
+                      className={`mb-1 rounded-lg ${accent ? "border" : ""}`}
                     >
                       {capLabel(category.label)}
                     </Chip>
@@ -189,7 +180,43 @@ export function TimelineAccordion({
               {chips && (
                 <span className="flex shrink-0 items-center gap-1.5">{chips}</span>
               )}
-              {editHref && <EditLink href={editHref} className="shrink-0" />}
+              {/* Edit moved into the expanded content — see below. */}
+              {/* Thumbnail sits at the END of the card — right before the
+                  chevron — so every card's photo lines up in one column on
+                  the right edge. It's its own toggle button (it sits outside
+                  the main row button). */}
+              {(image || photoSlot) && (
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-label={open ? "Collapse card" : "Expand card"}
+                  onClick={() => setOpen((o) => !o)}
+                  // Photo cards: the frame border sits flush on the button
+                  // edge. Add-photo cards: the margin goes OUTSIDE the frame
+                  // border (the ring lives on the inset span below), so the
+                  // border wraps the dotted control with breathing room
+                  // around the border itself.
+                  className={`h-[4.5rem] w-28 shrink-0 cursor-pointer ${
+                    image
+                      ? "overflow-hidden rounded-xl ring-1 ring-foreground/10"
+                      : ""
+                  }`}
+                >
+                  {image ? (
+                    <AssetImage
+                      src={image}
+                      alt=""
+                      width={112}
+                      height={72}
+                      className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-110"
+                    />
+                  ) : (
+                    <span className="m-1.5 block h-[calc(100%-0.75rem)] w-[calc(100%-0.75rem)] overflow-hidden rounded-xl ring-1 ring-foreground/10">
+                      {photoSlot}
+                    </span>
+                  )}
+                </button>
+              )}
               <span className="mr-2 shrink-0">{chevron}</span>
             </div>
           </>
@@ -244,6 +271,13 @@ export function TimelineAccordion({
               )}
               <div className="min-w-0 flex-1">
                 {children}
+                {/* The edit action lives here now (removed from the collapsed
+                    title row) — right-aligned above the "updated by" line. */}
+                {editHref && (
+                  <div className="mt-2 flex justify-end">
+                    <EditLink href={editHref} />
+                  </div>
+                )}
                 {updated && (
                   <div className="mt-2 border-t border-foreground/8 pt-1.5 text-right text-[11px] text-muted/80">
                     {updated}

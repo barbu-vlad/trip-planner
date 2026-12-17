@@ -99,6 +99,10 @@ services:
         # absolute URL to register the app as a share destination. Optional:
         # empty keeps the relative "/share-target" (local dev).
         SHARE_TARGET_URL: "${SHARE_TARGET_URL:-}"
+        # CARTO basemaps API key baked into the tile URLs at build time
+        # (free: carto.com/basemaps/apikey). Empty = keyless tiles, which
+        # CARTO now refuses with an "API KEY REQUIRED" placeholder.
+        NEXT_PUBLIC_CARTO_API_KEY: "${NEXT_PUBLIC_CARTO_API_KEY:-}"
     restart: unless-stopped
     ports:
       - "3030:3000"

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 64" fill="none">
+  <rect x="8" y="8" width="48" height="48" rx="13" fill="#38C9B0"/>
+  <circle cx="32" cy="32" r="12.5" stroke="#0D1619" stroke-width="1.75"/>
+  <path d="M39 25L34 34L25 39L30 30L39 25Z" fill="#0D1619"/>
+  <path d="M32 32L39 25L34 34L32 32Z" fill="#FAF8F5"/>
+  <circle cx="32" cy="32" r="1.8" fill="#38C9B0"/>
+  <text x="68" y="36" fill="#F2EFE9" font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" font-size="22" font-weight="700" letter-spacing="-0.03em">Trip Planning</text>
+  <text x="68" y="51" fill="#38C9B0" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5" font-weight="500" letter-spacing="0.06em">TRIP.ISABAR.ORG</text>
+</svg>

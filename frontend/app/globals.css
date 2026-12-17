@@ -1,92 +1,144 @@
 @import "tailwindcss";
 @import "@heroui/styles";
 
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
-/* Material 3 (m3.material.io) theme overrides for HeroUI v3 — Google Blue
-   tonal palette, M3 surface roles and elevation shadows. OKLCH tokens. */
-:root {
+/* ---------- 2026 Cartographic theme (revamp kit v2) ----------
+   Light: "Cartographic Paper" — warm alabaster canvas, white cards, stone
+   borders, Deep Fjord Pine accent. Dark: "Midnight Atlas" — deep slate with
+   a bioluminescent mint accent. Both the .dark class (existing toggle hook)
+   and the [data-theme] attribute (kit convention) switch the palette. */
+
+:root,
+[data-theme="light"] {
   color-scheme: light;
 
-  /* Primary — ocean teal (#0F766E): travel/water identity, fresher and less
-     corporate than the old Google Blue, still AA with white foreground. */
-  --accent: oklch(0.511 0.101 185.4);
-  --accent-foreground: oklch(1 0 0); /* on-primary */
-
-  /* M3 surface roles — Google apps: #F8F9FA canvas, white containers */
-  --background: oklch(0.98 0.003 247.7); /* #F8F9FA */
-  --foreground: oklch(0.25 0 0); /* on-surface ~#1F1F1F */
-  --surface: oklch(1 0 0); /* cards / containers */
+  /* Warm alabaster canvas + pure white containers */
+  --background: oklch(0.982 0.006 85); /* #FAF8F5 */
+  --foreground: oklch(0.205 0.018 195); /* #112224 */
+  --surface: oklch(1 0 0); /* #FFFFFF */
   --surface-foreground: var(--foreground);
-  --surface-secondary: oklch(0.965 0.008 247.7); /* surface-container */
-  --surface-tertiary: oklch(0.94 0.01 247.7); /* surface-container-high */
+  --surface-secondary: oklch(0.955 0.012 85); /* #F1EDE6 */
+  --surface-tertiary: oklch(0.93 0.015 85);
   --overlay: oklch(1 0 0); /* menus, dialogs, popovers */
-  --muted: oklch(0.45 0.006 196); /* on-surface-variant ~#444746 */
+  --muted: oklch(0.45 0.02 195);
 
-  /* M3 outlines / separators */
-  --border: oklch(0.8 0.006 150); /* outline ~#C4C7C5 */
-  --separator: oklch(0.91 0 0); /* ~#E3E3E3 */
+  /* Deep Fjord Pine */
+  --accent: oklch(0.39 0.085 178); /* #0B5D51 */
+  --accent-foreground: oklch(0.98 0.01 90);
+  --accent-soft: oklch(0.93 0.03 175); /* soft sage pills */
 
-  /* Outlined text fields — M3 signature: 1px outline, no fill shadow */
+  /* Category accents — left card borders, timeline nodes, KPI badges */
+  --cat-flight: oklch(0.55 0.17 265); /* Indigo #4F46E5 */
+  --cat-stay: oklch(0.45 0.095 170); /* Moss Emerald */
+  --cat-drive: oklch(0.64 0.16 42); /* Terracotta #D96B43 */
+  --cat-activity: oklch(0.61 0.18 26); /* Coral #E05246 */
+  --cat-budget: oklch(0.54 0.11 148); /* Olive Sage #3F7D58 */
+
+  /* Stone borders + separators */
+  --border: oklch(0.89 0.012 85); /* #E5E0D8-ish */
+  --separator: oklch(0.92 0.01 85);
+
+  /* Tight, near-rectangular geometry (2026 kit, revised): cards & fields
+     get small radii so the UI reads editorial rather than bubbly. HeroUI
+     derives all of its component radii from --radius. */
+  --radius: 0.375rem;
+  --field-radius: 0.375rem;
+
+  /* Outlined text fields — 1px hairline, no fill shadow */
   --field-background: oklch(1 0 0);
   --field-border: var(--border);
   --field-border-width: 1px;
   --field-shadow: none;
 
-  /* M3 status colors */
-  --danger: oklch(0.55 0.21 27.3); /* ~#B3261E error */
+  /* Status colors */
+  --danger: oklch(0.55 0.21 27.3);
   --success: oklch(0.55 0.14 150);
   --warning: oklch(0.72 0.15 75);
 
-  /* M3 elevation shadows (umbra + penumbra + ambient) */
-  --surface-shadow:
-    0 1px 2px 0 rgba(0, 0, 0, 0.2),
-    0 1px 3px 1px rgba(0, 0, 0, 0.08); /* elevation 1 */
-  --overlay-shadow:
-    0 2px 6px 2px rgba(0, 0, 0, 0.12),
-    0 1px 2px 0 rgba(0, 0, 0, 0.24); /* elevation 3-ish */
+  /* Soft editorial shadows (no hard M3 elevation) */
+  --surface-shadow: 0 1px 2px rgba(17, 34, 36, 0.04), 0 8px 24px -4px rgba(17, 34, 36, 0.06);
+  --overlay-shadow: 0 2px 6px 2px rgba(17, 34, 36, 0.1), 0 1px 2px 0 rgba(17, 34, 36, 0.16);
 
-  /* Legacy brand hues, retuned to the teal identity + warm amber */
-  --heather: oklch(0.42 0.06 185.4); /* deep teal ~#134E4A */
-  --dawn: oklch(0.8 0.16 84); /* warm amber ~#F9AB00 */
+  /* Legacy brand hues, retuned to the Fjord Pine identity */
+  --heather: oklch(0.39 0.085 178);
+  --dawn: oklch(0.8 0.16 84); /* warm amber stays for warnings */
 }
 
-.dark {
+.dark,
+[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Dark primary — bright teal (~#5EEAD4) for contrast on dark surfaces */
-  --accent: oklch(0.87 0.09 181.5);
-  --accent-foreground: oklch(0.3 0.05 187); /* on-primary ~#134E4A */
+  /* Midnight Atlas */
+  --background: oklch(0.16 0.015 210); /* #0D1619 */
+  --foreground: oklch(0.95 0.01 85); /* #F2EFE9 */
+  --surface: oklch(0.2 0.018 210); /* #142126 */
+  --surface-foreground: var(--foreground);
+  --surface-secondary: oklch(0.24 0.02 210);
+  --surface-tertiary: oklch(0.28 0.022 210);
+  --overlay: oklch(0.22 0.02 210);
+  --muted: oklch(0.75 0.02 200);
 
-  /* Google dark apps: ~#202124 canvas, ~#2D2E30 containers */
-  --background: oklch(0.246 0.004 265);
-  --foreground: oklch(0.91 0 0);
-  --surface: oklch(0.285 0.004 265);
-  --surface-secondary: oklch(0.32 0.004 265);
-  --surface-tertiary: oklch(0.355 0.004 265);
-  --overlay: oklch(0.3 0.004 265);
-  --muted: oklch(0.81 0.006 150);
+  /* Bioluminescent Mint */
+  --accent: oklch(0.68 0.13 172); /* #38C9B0 */
+  --accent-foreground: oklch(0.14 0.02 180);
+  --accent-soft: oklch(0.26 0.045 175);
 
-  --border: oklch(0.42 0.006 150); /* dark outline ~#5F6368 */
-  --separator: oklch(0.36 0 0);
+  --cat-flight: oklch(0.68 0.16 265);
+  --cat-stay: oklch(0.68 0.13 172);
+  --cat-drive: oklch(0.72 0.15 45);
+  --cat-activity: oklch(0.70 0.17 28);
+  --cat-budget: oklch(0.68 0.12 148);
 
-  --field-background: oklch(0.285 0.004 265);
+  --border: oklch(0.29 0.02 210);
+  --separator: oklch(0.3 0.02 210);
 
-  --surface-shadow:
-    0 1px 2px 0 rgba(0, 0, 0, 0.5),
-    0 1px 3px 1px rgba(0, 0, 0, 0.3);
-  --overlay-shadow:
-    0 2px 6px 2px rgba(0, 0, 0, 0.45),
-    0 1px 2px 0 rgba(0, 0, 0, 0.6);
+  --field-background: oklch(0.2 0.018 210);
 
-  --heather: oklch(0.72 0.08 185);
+  --danger: oklch(0.62 0.19 27);
+  --success: oklch(0.65 0.13 150);
+  --warning: oklch(0.78 0.14 75);
+
+  --surface-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -4px rgba(0, 0, 0, 0.35);
+  --overlay-shadow: 0 2px 6px 2px rgba(0, 0, 0, 0.4), 0 1px 2px 0 rgba(0, 0, 0, 0.5);
+
+  --heather: oklch(0.68 0.13 172);
   --dawn: oklch(0.85 0.14 84);
 }
 
-/* Tailwind v4 theme extensions: display font + motion tokens.
-   Roboto Flex is the public stand-in for Google Sans (M3 display type). */
+/* Tailwind v4 theme: the editorial type system + category colors, then the
+   motion tokens the app's reveal/float animations use. */
+@theme inline {
+  --font-display: var(--font-instrument-serif), Georgia, serif;
+  --font-sans: var(--font-plus-jakarta-sans), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-secondary: var(--surface-secondary);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-border: var(--border);
+
+  --color-flight: var(--cat-flight);
+  --color-stay: var(--cat-stay);
+  --color-drive: var(--cat-drive);
+  --color-activity: var(--cat-activity);
+  --color-budget: var(--cat-budget);
+}
+
 @theme {
-  --font-display: var(--font-roboto-flex), "Roboto", ui-sans-serif, system-ui, sans-serif;
+  /* Tighter border-radius scale — the whole UI turns near-rectangular
+     (rounded-2xl cards drop from 1rem to 0.625rem, etc.). Pills
+     (rounded-full) intentionally stay round. */
+  --radius-sm: 0.125rem;
+  --radius-md: 0.25rem;
+  --radius-lg: 0.375rem;
+  --radius-xl: 0.5rem;
+  --radius-2xl: 0.625rem;
+  --radius-3xl: 0.75rem;
 
   --animate-fade-up: fade-up 0.7s cubic-bezier(0.21, 1.02, 0.73, 1) both;
   --animate-fade-in: fade-in 0.9s ease-out both;
@@ -161,7 +213,8 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-/* Display headings get the Sora face + tighter, more confident tracking */
+/* Destination titles & landing headlines get the Instrument Serif face with
+   tighter, more confident tracking. */
 h1,
 h2,
 .font-display {
@@ -176,13 +229,60 @@ body {
 
 /* ---------- Signature surfaces ---------- */
 
-/* M3 top app bar / surface panel: flat white container with a hairline
-   outline and a light blur (Google app bars blur subtly on scroll). */
+/* Frosted glass panels (headers, floating cards). */
 .glass {
   background: oklch(from var(--surface) l c h / 0.92);
   backdrop-filter: blur(12px) saturate(1.4);
   -webkit-backdrop-filter: blur(12px) saturate(1.4);
   border: 1px solid oklch(from var(--foreground) l c h / 0.1);
+}
+
+/* Frosted Glass Map HUD overlays (search bar, route summary, co-pilot). */
+.glass-map-hud {
+  background: color-mix(in oklch, var(--surface) 84%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in oklch, var(--border) 75%, transparent);
+  box-shadow: 0 8px 30px -6px rgba(17, 34, 36, 0.14);
+}
+
+/* Squarer CTAs & tabs — HeroUI multiplies --radius by 3 for buttons and tab
+   pills, which stayed too round after the kit's radius tightening. Clamp them
+   to the same small radius as the rest of the UI. */
+.button,
+.tabs__tab,
+.tabs__indicator {
+  border-radius: var(--radius-lg);
+}
+
+/* Perforated boarding-pass divider with top & bottom ticket notches. */
+.boarding-pass-divider {
+  position: relative;
+  border-left: 1.5px dashed var(--border);
+}
+.boarding-pass-divider::before,
+.boarding-pass-divider::after {
+  content: "";
+  position: absolute;
+  left: -9px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: var(--background);
+  border: 1px solid var(--border);
+}
+.boarding-pass-divider::before {
+  top: -9px;
+}
+.boarding-pass-divider::after {
+  bottom: -9px;
+}
+
+/* Subtle topographic backdrop utility (landing hero, empty states). */
+.bg-topography {
+  background-image: url("/illustrations/topography-pattern.svg");
+  background-size: 400px 400px;
+  background-repeat: repeat;
 }
 
 /* Pulsing highlight for the map leg selected from the route table. Leaflet
@@ -201,6 +301,41 @@ body {
     stroke-opacity: 0.3;
     stroke-width: 13;
   }
+}
+
+/* Itinerary-hover sync on the map: pins pulse while their card is hovered
+   (activity/stay cards, or the start/end pins of a hovered road-trip leg).
+   The class lands on the marker's divIcon root; the <img> inside animates. */
+.trip-marker-pulse img {
+  animation: pin-pulse 1.1s ease-in-out infinite;
+  transform-origin: 50% 92%;
+}
+@keyframes pin-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: drop-shadow(0 4px 6px rgba(17, 34, 36, 0.22));
+  }
+  50% {
+    transform: scale(1.22);
+    filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.85));
+  }
+}
+
+/* Name/distance label shown beside a hovered pin or over a hovered leg. */
+.leaflet-tooltip.trip-hover-label {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  border-radius: var(--radius-lg);
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--overlay-shadow);
+}
+.leaflet-tooltip.trip-hover-label::before {
+  display: none;
 }
 
 /* One-shot highlight ring for the itinerary card the booking assistant just
@@ -284,20 +419,19 @@ body {
   display: none;
 }
 
-/* M3 headlines are solid on-surface/primary text — no gradient fills.
+/* Editorial headlines are solid accent/foreground text — no gradient fills.
    The class name stays (used across pages) but renders as primary color. */
 .text-gradient {
   color: var(--accent);
 }
 
-/* M3 divider: flat 1px hairline in the outline color */
+/* Hairline divider in the border color */
 .hairline-gradient {
   height: 1px;
   background: var(--border);
 }
 
-/* M3 interactive card: elevation 1 → 2 on hover (M3 state layer added by
-   .tl-card). No accent glow rings. */
+/* Interactive card: soft lift on hover. */
 .card-lift {
   transition:
     transform 0.2s cubic-bezier(0.2, 0, 0, 1),
@@ -305,20 +439,17 @@ body {
 }
 .card-lift:hover {
   transform: translateY(-1px);
-  box-shadow:
-    0 1px 2px 0 rgba(0, 0, 0, 0.2),
-    0 2px 6px 2px rgba(0, 0, 0, 0.12),
-    0 1px 2px 0 rgba(0, 0, 0, 0.24);
+  box-shadow: var(--overlay-shadow);
 }
 
-/* ---------- M3 cards (elevated + state layer) ----------
-   Resting state: M3 "elevated card" — flat surface, elevation-1 shadow, no
-   border. Hover: elevation 2 shadow plus an 8% on-surface state layer, the
-   standard M3/Google state response. */
+/* ---------- Cards ----------
+   Resting: flat surface, hairline border, soft shadow. Hover: lift + deeper
+   shadow + an 8% state layer, the standard editorial response. */
 
 .tl-card {
   position: relative;
   background: var(--surface);
+  border: 1px solid color-mix(in oklab, var(--border) 75%, transparent);
   box-shadow: var(--surface-shadow);
   transition:
     transform 0.2s cubic-bezier(0.2, 0, 0, 1),
@@ -326,12 +457,9 @@ body {
 }
 .tl-card:hover {
   transform: translateY(-1px);
-  box-shadow:
-    0 1px 2px 0 rgba(0, 0, 0, 0.2),
-    0 2px 6px 2px rgba(0, 0, 0, 0.12),
-    0 1px 2px 0 rgba(0, 0, 0, 0.24);
+  box-shadow: var(--overlay-shadow);
 }
-/* M3 state layer: an 8% overlay that fades in on hover/press. */
+/* State layer: an 8% overlay that fades in on hover/press. */
 .tl-card::after {
   content: "";
   position: absolute;
@@ -346,12 +474,7 @@ body {
   opacity: 1;
 }
 
-/* Larger hero stat card: flat tonal surface (no gradient wash) — the card's
-   tint (--orb) lives in the hairline border and the layered drop shadow, so
-   the colour reads as an accent around/under the card instead of staining
-   its background. Pages set `--orb` per card; the itinerary uses the
-   timeline bullet palette so stat cards and their nodes share one colour
-   story. */
+/* Larger hero stat card: tonal surface tinted per category via --orb. */
 .stat-card {
   position: relative;
   overflow: hidden;
@@ -374,10 +497,6 @@ body {
     0 2px 4px oklch(from var(--foreground) l c h / 0.09),
     0 22px 48px -20px color-mix(in oklab, var(--orb, var(--accent)) 78%, transparent);
 }
-
-/* ---------- Timeline rail ----------
-   Event nodes are the TimelineBullet component (category icon + tint on the
-   rail); the rail itself is the gradient strip below. */
 
 /* Touch devices: :hover sticks after a tap, which would leave cards stuck
    lifted. Keep the resting surface where hover doesn't exist. */
@@ -431,7 +550,6 @@ body {
 
 /* ---------- Timeline rail ---------- */
 .timeline-rail {
-  /* M3 divider-style rail: flat on-surface-variant line, no glow */
   background: oklch(from var(--foreground) l c h / 0.18);
 }
 
@@ -457,8 +575,7 @@ body {
 }
 
 /* Draft items on the map: neutral gray halo so draft/confirmed is visible at
-   a glance (the popup also carries a status select for editors). Confirmed
-   markers keep their vivid category colour with no halo. */
+   a glance. Confirmed markers keep their vivid category colour. */
 .trip-marker-draft {
   border-color: #cbd5e1;
   box-shadow:
@@ -480,7 +597,6 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: oklch(from var(--foreground) l c h / 0.32);
   background-clip: padding-box;
-  border: 2px solid transparent;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -505,6 +621,7 @@ body {
     transform: none;
   }
 }
+
 /* ---------- Mobile drawer ---------- */
 .drawer-panel {
   animation: drawer-slide-in 0.25s ease-out;

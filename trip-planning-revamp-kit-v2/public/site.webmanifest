@@ -1,0 +1,21 @@
+{
+  "name": "Trip Planning",
+  "short_name": "TripPlan",
+  "description": "Collaborative trip planning with OSRM road-trip routing and shared cost ledgers.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F5",
+  "theme_color": "#0B5D51",
+  "icons": [
+    {
+      "src": "/brand/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/brand/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

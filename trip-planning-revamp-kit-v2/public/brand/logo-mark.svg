@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="fjordGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E6F61"/>
+      <stop offset="100%" stop-color="#08463D"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#fjordGrad)"/>
+  <rect x="1" y="1" width="62" height="62" rx="15" stroke="#FAF8F5" stroke-opacity="0.14" stroke-width="1.5"/>
+  <!-- Topographic contour arcs -->
+  <path d="M8 48C20 41 36 46 56 34" stroke="#FAF8F5" stroke-opacity="0.18" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M6 55C22 48 40 53 58 44" stroke="#FAF8F5" stroke-opacity="0.10" stroke-width="1.25" stroke-linecap="round"/>
+  <!-- Precision Compass Ring -->
+  <circle cx="32" cy="31" r="16.5" stroke="#FAF8F5" stroke-width="2" stroke-opacity="0.92"/>
+  <path d="M32 14.5V17.5M32 44.5V47.5M15.5 31H18.5M45.5 31H48.5" stroke="#FAF8F5" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.5"/>
+  <!-- Two-tone Compass Needle -->
+  <path d="M41 22L34.5 33.5L23 40L29.5 28.5L41 22Z" fill="#FAF8F5"/>
+  <path d="M32 31L41 22L34.5 33.5L32 31Z" fill="#E06D44"/>
+  <circle cx="32" cy="31" r="2.3" fill="#08463D"/>
+</svg>

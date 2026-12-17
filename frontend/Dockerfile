@@ -11,6 +11,11 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 # destinations reliably with an absolute action URL.
 ARG SHARE_TARGET_URL
 ENV SHARE_TARGET_URL=$SHARE_TARGET_URL
+# CARTO basemaps API key (free: carto.com/basemaps/apikey) — appended to the
+# raster tile URLs at build time. Empty = plain URLs (keyless tiles are
+# refused by CARTO since Sep 2026).
+ARG NEXT_PUBLIC_CARTO_API_KEY
+ENV NEXT_PUBLIC_CARTO_API_KEY=$NEXT_PUBLIC_CARTO_API_KEY
 COPY package*.json ./
 RUN npm install
 COPY . .

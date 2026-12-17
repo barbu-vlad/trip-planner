@@ -12,8 +12,12 @@ import { SharedPhotoAssign } from "./SharedPhotoAssign";
 import LoginModal from "./LoginModal";
 import PasskeyModal from "./PasskeyModal";
 import AssetImage from "./AssetImage";
-import TripLogo from "./TripLogo";
 import { Icon, type IconName } from "./Icon";
+import ThemeToggle from "./ThemeToggle";
+import { ShareModal } from "./ShareModal";
+import { motion } from "motion/react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { TRIP_ICONS } from "@/lib/icons";
 
 export default function Shell({ children }: { children: React.ReactNode }) {
   return (
@@ -49,6 +53,11 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("open-login", onOpenLogin);
   }, []);
   const [passkeyOpen, setPasskeyOpen] = useState(false);
+  // Monospace nav subtitle shows the real host once mounted (SSR-neutral).
+  const [host, setHost] = useState("trip.isabar.org");
+  useEffect(() => {
+    setHost(window.location.host);
+  }, []);
   const passkeyState = useOverlayState({ isOpen: passkeyOpen, onOpenChange: setPasskeyOpen });
 
   // On trip pages the nav is trip-scoped (/scotland, /scotland/map, ...);
@@ -77,6 +86,28 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     if (slug && href === `/${slug}`) return pathname === href;
     return pathname === href || pathname.startsWith(`${href}/`);
   };
+
+  // The trip workspace (/{slug}) fills the viewport on desktop with an
+  // internally scrolling timeline — the site footer would create a stray
+  // global scroll, so it steps aside at lg+ on that one page (mobile keeps
+  // the normal page scroll and the footer).
+  const STATIC_TOP_ROUTES = new Set([
+    "account",
+    "admin",
+    "audit",
+    "map",
+    "costs",
+    "share",
+    "share-target",
+    "uploads",
+    "api",
+  ]);
+  const seg0 = pathname.split("/").filter(Boolean)[0] ?? "";
+  const isTripWorkspace =
+    pathname !== "/" &&
+    seg0 !== "" &&
+    !STATIC_TOP_ROUTES.has(seg0) &&
+    trips.some((t) => t.slug === seg0);
 
   // Close the account menu on outside click or Escape.
   useEffect(() => {
@@ -124,7 +155,9 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="glass sticky top-0 z-50 shadow-[0_1px_2px_0_rgba(0,0,0,0.12)]">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-4">
+        {/* Container: full width below 1536px, 1536px up to 1920px, 1920px
+            above (large-desktop resolutions). */}
+        <div className="mx-auto flex h-16 max-w-none items-center justify-between gap-2 px-4 min-[1536px]:max-w-[1536px] min-[1920px]:max-w-[1920px]">
           {/* While the session/trip resolves, skeleton the logo tile and
               title lines so they don't pop in after the fact. */}
           {!ready ? (
@@ -138,17 +171,29 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           ) : (
           <Link
             href="/"
-            className="group flex items-center gap-2.5 no-underline"
+            className="group flex min-w-0 items-center gap-2.5 no-underline"
           >
-            <span className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent text-xl text-accent-foreground transition-transform duration-200 group-hover:scale-105">
-              <TripLogo logoUrl={trip?.logo_url} flag={trip?.flag} className="text-xl" />
+            {/* Brand badge — the kit's logo mark. */}
+            <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-xl ring-1 ring-foreground/10 transition-transform duration-200 group-hover:scale-105">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/brand/logo-mark.svg" alt="" className="size-8" />
             </span>
-            <span className="flex flex-col leading-tight">
-              <span className="font-display text-base font-bold tracking-tight text-foreground">
-                {trip ? `${trip.title} Trip` : "Trip Planner"}
+            <span className="flex min-w-0 flex-col leading-tight">
+              <span className="flex min-w-0 items-baseline gap-1.5">
+                <span className="shrink-0 text-sm font-bold tracking-tight text-foreground">
+                  Trip Planning
+                </span>
+                {trip && (
+                  <>
+                    <span className="shrink-0 text-muted/50">/</span>
+                    <span className="truncate text-sm font-medium text-muted">
+                      {trip.title}
+                    </span>
+                  </>
+                )}
               </span>
-              <span className="text-xs text-muted">
-                {trip ? tripDateLabel(trip) : ""}
+              <span className="truncate font-mono text-[10px] text-muted/75">
+                {trip ? `${host}/${slug}` : host}
               </span>
             </span>
           </Link>
@@ -160,7 +205,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               aria-label="Switch trip"
               value={slug}
               onChange={(e) => goToTrip(e.target.value)}
-              className="hidden rounded-full border border-foreground/10 bg-foreground/5 px-3 py-1.5 text-sm text-foreground outline-none backdrop-blur-sm md:block"
+              className="hidden rounded-lg border border-foreground/10 bg-foreground/5 px-3 py-1.5 text-sm text-foreground outline-none backdrop-blur-sm md:block"
             >
               {trips.map((t) => (
                 <option key={t.slug} value={t.slug}>
@@ -170,24 +215,80 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             </select>
           )}
 
-          {/* M3 tonal nav: active tab is a primary-container capsule */}
-          <nav className="hidden items-center gap-1 rounded-full bg-fill p-1 sm:flex">
-            {tabs.map((t) => (
-              <Link
-                key={t.href}
-                href={t.href}
-                className={`rounded-full px-4 py-1.5 text-sm font-medium no-underline transition-colors duration-150 ${
-                  isActive(t.href)
-                    ? "bg-accent-soft font-semibold text-accent"
-                    : "text-muted hover:bg-fill-hover hover:text-foreground"
-                }`}
-              >
-                {t.label}
-              </Link>
-            ))}
+          {/* Segmented pill nav — the active pill slides between tabs
+              (motion layoutId, kit spring: 380/32). */}
+          <nav
+            aria-label="Trip sections"
+            className="hidden items-center gap-0.5 rounded-lg border border-border/60 bg-surface-secondary/80 p-1 sm:flex"
+          >
+            {tabs.map((t) => {
+              const active = isActive(t.href);
+              return (
+                <Link
+                  key={t.href}
+                  href={t.href}
+                  className={`relative rounded-lg px-4 py-1.5 text-sm font-medium no-underline transition-colors duration-150 ${
+                    active ? "text-foreground" : "text-muted hover:text-foreground"
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="active-nav-pill"
+                      transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                      className="absolute inset-0 rounded-lg bg-surface shadow-sm ring-1 ring-foreground/5"
+                    />
+                  )}
+                  <span className="relative">{t.label}</span>
+                </Link>
+              );
+            })}
           </nav>
 
           <div className="flex items-center gap-2">
+            {/* Overlapping traveler avatars + presence pill. */}
+            {trip && (trip.assigned_users?.length ?? 0) > 0 && (
+              <span className="mr-1 hidden items-center lg:flex">
+                <span className="flex -space-x-2">
+                  {(trip.assigned_users ?? []).slice(0, 3).map((u, i) =>
+                    u.avatarUrl ? (
+                      <AssetImage
+                        key={u.id ?? i}
+                        src={u.avatarUrl}
+                        alt={u.fullName}
+                        width={24}
+                        height={24}
+                        className="size-6 rounded-full object-cover ring-2 ring-background"
+                      />
+                    ) : (
+                      <span
+                        key={u.id ?? i}
+                        className="flex size-6 items-center justify-center rounded-full bg-accent/15 text-[10px] font-bold text-accent ring-2 ring-background"
+                      >
+                        {u.fullName.slice(0, 1).toUpperCase()}
+                      </span>
+                    )
+                  )}
+                </span>
+                <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-semibold text-success">
+                  <span className="size-1.5 rounded-full bg-success" />
+                  Active
+                </span>
+              </span>
+            )}
+            {/* Theme toggle: header on sm+, inside the hamburger drawer on
+                mobile (the mobile header keeps just share + avatar). */}
+            <ThemeToggle className="max-sm:hidden" />
+            {/* Share + add-item actions (editors inside a trip). */}
+            {user && slug && <ShareModal slug={slug} />}
+            {user && slug && (
+              <Link
+                href={`/${slug}/costs`}
+                className="hidden items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-semibold text-accent-foreground no-underline shadow-sm transition-transform hover:scale-[1.02] md:inline-flex"
+              >
+                <FontAwesomeIcon icon={TRIP_ICONS.add} className="text-xs" />
+                Add Item
+              </Link>
+            )}
             {/* While the auth session is being resolved, show skeleton
                 placeholders instead of flashing the signed-out layout. */}
             {!ready ? (
@@ -285,9 +386,11 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 pb-24 sm:pb-8">{children}</main>
+      {/* Same width ladder as the header: full-bleed below 1536px, 1536px
+          up to 1920px, 1920px above. */}
+      <main className="mx-auto w-full max-w-none flex-1 px-4 py-8 pb-24 sm:pb-8 min-[1536px]:max-w-[1536px] min-[1920px]:max-w-[1920px]">{children}</main>
 
-      <footer className="mt-10">
+      <footer className={`mt-10 ${isTripWorkspace ? "lg:hidden" : ""}`}>
         <div className="hairline-gradient" />
         <p className="px-4 py-6 text-center text-xs text-muted">
           {trip
@@ -437,6 +540,13 @@ function ShellInner({ children }: { children: React.ReactNode }) {
                 </Link>
               ))}
             </nav>
+
+            {/* Theme switcher — lives in the drawer on mobile so the compact
+                header keeps its space for share + account. */}
+            <div className="mt-3 flex items-center justify-between rounded-xl bg-foreground/5 px-3 py-2">
+              <span className="text-sm text-foreground">Theme</span>
+              <ThemeToggle />
+            </div>
 
             <div className="mt-auto pt-4">
               {user ? (
