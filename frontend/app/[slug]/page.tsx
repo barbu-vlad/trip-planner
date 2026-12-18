@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Button, Card, Chip } from "@heroui/react";
+import { Button, Card, Chip, Modal, toast, useOverlayState } from "@heroui/react";
 import { Skeleton } from "@/components/Skeleton";
 import { useTripData } from "@/lib/useTripData";
 import { useTrip } from "@/lib/trip";
@@ -148,6 +148,45 @@ export default function ItineraryPage() {
   // Deep link into the costs editor for one item: /<slug>/costs?edit=<kind>:<id>.
   const editHref = (kind: string, id: number) =>
     editable ? `/${slug}/costs?edit=${kind}:${id}` : undefined;
+
+  // Delete confirmation modal — quick removal from any timeline card.
+  const [pendingDelete, setPendingDelete] = useState<{
+    k: "accommodations" | "flights" | "transports" | "activities";
+    id: number;
+    label: string;
+  } | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const deleteState = useOverlayState({
+    isOpen: deleteOpen,
+    onOpenChange: (open: boolean) => {
+      setDeleteOpen(open);
+      if (!open) setPendingDelete(null);
+    },
+  });
+  const requestDelete = (
+    k: "accommodations" | "flights" | "transports" | "activities",
+    id: number,
+    label: string
+  ) => {
+    setPendingDelete({ k, id, label });
+    deleteState.open();
+  };
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    const { k, id } = pendingDelete;
+    setDeleteBusy(true);
+    try {
+      await api.remove(`/trips/${slug}/${k}`, id);
+      deleteState.close();
+      refresh();
+      toast("Item deleted", { variant: "warning" });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Could not delete item", { variant: "danger" });
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
 
   // Quick draft/confirmed switch from the status chip on any card.
   const changeStatus = async (
@@ -384,6 +423,11 @@ export default function ItineraryPage() {
           accent={meta.color}
           editHref={editHref("flights", f.id)}
           onStatusChange={editable ? (st) => changeStatus("flights", f.id, st) : undefined}
+          onDelete={
+            editable
+              ? () => requestDelete("flights", f.id, f.route || f.airline || f.code || "Flight")
+              : undefined
+          }
         />
       ),
     });
@@ -398,6 +442,7 @@ export default function ItineraryPage() {
           accent={meta.color}
           editHref={editHref("accommodations", a.id)}
           onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, st) : undefined}
+          onDelete={editable ? () => requestDelete("accommodations", a.id, a.name) : undefined}
           photoSlot={
             editable ? <PhotoSlot onUploaded={uploadPhoto("accommodations", a.id)} label="Add photo" hint="click or drop" /> : undefined
           }
@@ -412,6 +457,7 @@ export default function ItineraryPage() {
           accent={meta.color}
           editHref={editHref("accommodations", a.id)}
           onStatusChange={editable ? (st) => changeStatus("accommodations", a.id, st) : undefined}
+          onDelete={editable ? () => requestDelete("accommodations", a.id, a.name) : undefined}
           photoSlot={
             editable ? <PhotoSlot onUploaded={uploadPhoto("accommodations", a.id)} label="Add photo" hint="click or drop" /> : undefined
           }
@@ -440,6 +486,7 @@ export default function ItineraryPage() {
           accent={meta.color}
           editHref={editHref("activities", act.id)}
           onStatusChange={editable ? (st) => changeStatus("activities", act.id, st) : undefined}
+          onDelete={editable ? () => requestDelete("activities", act.id, act.title) : undefined}
           photoSlot={
             editable ? <PhotoSlot onUploaded={uploadPhoto("activities", act.id)} label="Add photo" hint="click or drop" /> : undefined
           }
@@ -467,6 +514,7 @@ export default function ItineraryPage() {
           accent={meta.color}
           editHref={editHref("transports", t.id)}
           onStatusChange={editable ? (st) => changeStatus("transports", t.id, st) : undefined}
+          onDelete={editable ? () => requestDelete("transports", t.id, t.title) : undefined}
         />
       ),
     });
@@ -1036,6 +1084,36 @@ export default function ItineraryPage() {
 
       {/* Co-Pilot booking assistant */}
       <ChatAssistant onChanged={refresh} />
+
+      {/* Delete confirmation modal */}
+      <Modal state={deleteState}>
+        <Modal.Backdrop>
+          <Modal.Container size="sm">
+            <Modal.Dialog>
+              <Modal.Header>
+                <Modal.Heading>
+                  Delete {pendingDelete ? `“${pendingDelete.label}”` : "this item"}?
+                </Modal.Heading>
+              </Modal.Header>
+              <Modal.Body>
+                <p className="text-sm text-muted">
+                  {pendingDelete?.k === "accommodations"
+                    ? "This will permanently remove this stay (both check-in and check-out) and its costs. This action cannot be undone."
+                    : "This will permanently remove the item from the trip and its costs. This action cannot be undone."}
+                </p>
+              </Modal.Body>
+              <Modal.Footer>
+                <Button variant="ghost" onPress={deleteState.close}>
+                  Cancel
+                </Button>
+                <Button variant="danger" isPending={deleteBusy} onPress={confirmDelete}>
+                  Delete
+                </Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
     </div>
   );
 }
@@ -1207,7 +1285,7 @@ function FlightStatusChip({ flight: f }: { flight: Flight }) {
   );
 }
 
-function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: Flight; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string }) {
+function FlightCard({ flight: f, editHref, onStatusChange, onDelete, accent }: { flight: Flight; editHref?: string; onStatusChange?: (s: PlanStatus) => void; onDelete?: () => void; accent?: string }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   // Seed data uses "-" as a "time not booked yet" placeholder.
@@ -1379,6 +1457,20 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
           <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
             <StatusSelect status={f.plan_status} onChange={onStatusChange} ariaLabel="Flight status" />
             <FlightStatusChip flight={f} />
+            {onDelete && (
+              <button
+                type="button"
+                aria-label={`Delete flight ${f.code}`}
+                title="Delete"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete();
+                }}
+                className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-xs text-muted/60 transition-colors hover:bg-danger/10 hover:text-danger"
+              >
+                <Icon name="trash" />
+              </button>
+            )}
             {/* No Edit pill here — the whole card opens the editor on click. */}
           </div>
           <div className="space-y-1 text-xs sm:text-right">
@@ -1419,7 +1511,7 @@ function FlightCard({ flight: f, editHref, onStatusChange, accent }: { flight: F
   );
 }
 
-function CheckOutCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string; photoSlot?: ReactNode }) {
+function CheckOutCard({ stay: a, editHref, onStatusChange, onDelete, accent, photoSlot }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; onDelete?: () => void; accent?: string; photoSlot?: ReactNode }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
@@ -1445,6 +1537,7 @@ function CheckOutCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: 
       title={a.name}
       subtitle={a.location}
       editHref={editHref}
+      onDelete={onDelete}
       chips={
         <>
           <Chip size="sm" variant="soft">
@@ -1471,7 +1564,7 @@ function CheckOutCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: 
   );
 }
 
-function CheckInCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string; photoSlot?: ReactNode }) {
+function CheckInCard({ stay: a, editHref, onStatusChange, onDelete, accent, photoSlot }: { stay: Accommodation; editHref?: string; onStatusChange?: (s: PlanStatus) => void; onDelete?: () => void; accent?: string; photoSlot?: ReactNode }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   return (
@@ -1497,6 +1590,7 @@ function CheckInCard({ stay: a, editHref, onStatusChange, accent, photoSlot }: {
       title={a.name}
       subtitle={a.location}
       editHref={editHref}
+      onDelete={onDelete}
       chips={
         <>
           <Chip size="sm" variant="soft">
@@ -1539,6 +1633,7 @@ function ActivityCard({
   stay,
   editHref,
   onStatusChange,
+  onDelete,
   accent,
   photoSlot,
 }: {
@@ -1546,6 +1641,7 @@ function ActivityCard({
   stay: Accommodation | null;
   editHref?: string;
   onStatusChange?: (s: PlanStatus) => void;
+  onDelete?: () => void;
   accent?: string;
   photoSlot?: ReactNode;
 }) {
@@ -1583,6 +1679,7 @@ function ActivityCard({
         </>
       }
       editHref={editHref}
+      onDelete={onDelete}
       image={act.image_url}
       photoSlot={photoSlot}
       imageCredit={
@@ -1620,7 +1717,7 @@ function ActivityCard({
     </div>
   );
 }
-function TransportCard({ transport: t, editHref, onStatusChange, accent }: { transport: Transport; editHref?: string; onStatusChange?: (s: PlanStatus) => void; accent?: string }) {
+function TransportCard({ transport: t, editHref, onStatusChange, onDelete, accent }: { transport: Transport; editHref?: string; onStatusChange?: (s: PlanStatus) => void; onDelete?: () => void; accent?: string }) {
   const { trip } = useTrip();
   const cur = trip?.currency || "RON";
   const assigned = (t.assignments ?? [])
@@ -1631,6 +1728,7 @@ function TransportCard({ transport: t, editHref, onStatusChange, accent }: { tra
       accent={accent}
       category={{ label: t.category || "transport" }}
       editHref={editHref}
+      onDelete={onDelete}
       title={t.title}
       chips={
         <>

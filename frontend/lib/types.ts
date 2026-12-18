@@ -224,6 +224,13 @@ export interface AppUser {
   role: "admin" | "user";
   status: "pending" | "active" | "disabled";
   trips: TripMembership[];
+  /** Present on pending users who signed up via a trip invite link. */
+  invitedTrip?: {
+    tripId: number;
+    slug: string;
+    title: string;
+    role: "viewer" | "editor";
+  };
 }
 
 /** One audit-log record (who did what, where, when). */

@@ -43,6 +43,33 @@ interface CreatedLink {
   expiresAt: string | null;
 }
 
+interface InviteLinkInfo {
+  id: number;
+  url: string;
+  role: "viewer" | "editor";
+  expiresAt: string | null;
+  maxUses: number | null;
+  uses: number;
+  createdBy: string | null;
+  createdAt: string;
+  expired: boolean;
+  exhausted: boolean;
+}
+
+const INVITE_EXPIRY_PRESETS: { value: string; label: string }[] = [
+  { value: "1", label: "1 day" },
+  { value: "7", label: "7 days" },
+  { value: "30", label: "30 days" },
+  { value: "never", label: "No expiration" },
+];
+
+const MAX_USES_PRESETS: { value: string; label: string }[] = [
+  { value: "unlimited", label: "Unlimited" },
+  { value: "1", label: "1 person" },
+  { value: "5", label: "5 people" },
+  { value: "10", label: "10 people" },
+];
+
 /** Expiry options; "custom" reveals the inline calendar. */
 const EXPIRY_PRESETS: { value: string; label: string }[] = [
   { value: "1", label: "1 day" },
@@ -101,15 +128,25 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 export function ShareModal({ slug }: { slug: string }) {
   const [open, setOpen] = useState(false);
   const modalState = useOverlayState({ isOpen: open, onOpenChange: setOpen });
+  const [tab, setTab] = useState<"invite" | "share">("invite");
 
+  // Read-only share links state
   const [links, setLinks] = useState<ShareLinkInfo[]>([]);
   const [loadingLinks, setLoadingLinks] = useState(false);
-  // Creation form
   const [hideSensitive, setHideSensitive] = useState(true);
   const [expiry, setExpiry] = useState("7");
   const [customDate, setCustomDate] = useState<Date | null>(null);
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<CreatedLink | null>(null);
+
+  // Invite-to-join links state
+  const [invites, setInvites] = useState<InviteLinkInfo[]>([]);
+  const [loadingInvites, setLoadingInvites] = useState(false);
+  const [inviteRole, setInviteRole] = useState<"viewer" | "editor">("editor");
+  const [inviteExpiry, setInviteExpiry] = useState("7");
+  const [inviteMaxUses, setInviteMaxUses] = useState("unlimited");
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [createdInvite, setCreatedInvite] = useState<InviteLinkInfo | null>(null);
 
   const loadLinks = useCallback(async () => {
     if (!slug) return;
@@ -123,12 +160,26 @@ export function ShareModal({ slug }: { slug: string }) {
     }
   }, [slug]);
 
+  const loadInvites = useCallback(async () => {
+    if (!slug) return;
+    setLoadingInvites(true);
+    try {
+      setInvites(await api.list<InviteLinkInfo>(`/trips/${slug}/invites`));
+    } catch {
+      /* modal stays usable; the list simply stays empty */
+    } finally {
+      setLoadingInvites(false);
+    }
+  }, [slug]);
+
   useEffect(() => {
     if (open) {
       setCreated(null);
+      setCreatedInvite(null);
       loadLinks();
+      loadInvites();
     }
-  }, [open, loadLinks]);
+  }, [open, loadLinks, loadInvites]);
 
   // Calendar bounds must keep a stable identity (react-aria memoizes its
   // state against them): today … +2 years.
@@ -189,6 +240,42 @@ export function ShareModal({ slug }: { slug: string }) {
     }
   };
 
+  const createInvite = async () => {
+    if (!slug) return;
+    const expiresAt =
+      inviteExpiry === "never"
+        ? null
+        : new Date(Date.now() + Number(inviteExpiry) * 86_400_000).toISOString();
+    const maxUses = inviteMaxUses === "unlimited" ? null : Number(inviteMaxUses);
+    setCreatingInvite(true);
+    try {
+      const res = await api.create<InviteLinkInfo>(`/trips/${slug}/invites`, {
+        role: inviteRole,
+        expiresAt,
+        maxUses,
+      });
+      setCreatedInvite(res);
+      loadInvites();
+    } catch (e) {
+      toast(
+        e instanceof ApiError ? e.message.replace(/^API .*?: /, "") : "Could not create invite",
+        { variant: "danger" }
+      );
+    } finally {
+      setCreatingInvite(false);
+    }
+  };
+
+  const revokeInvite = async (id: number) => {
+    try {
+      await api.remove(`/trips/${slug}/invites`, id);
+      toast("Invite link revoked", { variant: "warning" });
+      loadInvites();
+    } catch {
+      toast("Could not revoke the invite", { variant: "danger" });
+    }
+  };
+
   return (
     <>
       <Button
@@ -208,10 +295,243 @@ export function ShareModal({ slug }: { slug: string }) {
           <Modal.Container size="lg">
             <Modal.Dialog>
               <Modal.Header>
-                <Modal.Heading>Share this trip</Modal.Heading>
+                <Modal.Heading>Share &amp; invite</Modal.Heading>
               </Modal.Header>
               <Modal.Body>
                 <div className="flex flex-col gap-4">
+                  {/* Mode switcher: Invite to join vs Read-only public share */}
+                  <div
+                    role="tablist"
+                    aria-label="Share mode"
+                    className="flex rounded-full border border-foreground/10 bg-foreground/5 p-1"
+                  >
+                    {(
+                      [
+                        { id: "invite" as const, label: "Invite to join", icon: "users" as const },
+                        { id: "share" as const, label: "Read-only share", icon: "share" as const },
+                      ]
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={tab === t.id}
+                        onClick={() => setTab(t.id)}
+                        className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
+                          tab === t.id
+                            ? "bg-accent-soft text-accent shadow-sm"
+                            : "text-muted hover:text-foreground"
+                        }`}
+                      >
+                        <Icon name={t.icon} className="text-xs" />
+                        <span>{t.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {tab === "invite" ? (
+                    <>
+                      <p className="text-xs text-muted">
+                        Invite someone to create an account for this trip. Once an admin approves
+                        their account, they are <strong>automatically assigned</strong> to this trip
+                        with the permission you choose below.
+                      </p>
+
+                      {/* Freshly created invite link */}
+                      {createdInvite && (
+                        <div className="flex flex-col gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/8 p-3">
+                          <div className="text-xs font-semibold text-emerald-600">
+                            Invite link ready — share it with your traveler
+                          </div>
+                          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                            <code className="min-w-0 truncate rounded-lg bg-background/70 px-2 py-1.5 text-xs">
+                              {createdInvite.url}
+                            </code>
+                            <CopyButton text={createdInvite.url} label="Copy invite" />
+                          </div>
+                          <p className="text-[11px] text-muted">
+                            Permission: <strong className="capitalize">{createdInvite.role}</strong>
+                            {" · "}expires {fmtDate(createdInvite.expiresAt)}
+                            {createdInvite.maxUses != null
+                              ? ` · max ${createdInvite.maxUses} use${createdInvite.maxUses === 1 ? "" : "s"}`
+                              : ""}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Invite creation form */}
+                      <div className="flex flex-col gap-3 rounded-2xl border border-foreground/12 p-3">
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                            Trip permission
+                          </span>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {(
+                              [
+                                {
+                                  role: "editor" as const,
+                                  title: "Editor",
+                                  desc: "Can add, edit and delete itinerary & cost items",
+                                },
+                                {
+                                  role: "viewer" as const,
+                                  title: "Viewer",
+                                  desc: "Can browse itinerary, map and costs (read-only)",
+                                },
+                              ]
+                            ).map((opt) => {
+                              const active = inviteRole === opt.role;
+                              return (
+                                <button
+                                  key={opt.role}
+                                  type="button"
+                                  onClick={() => setInviteRole(opt.role)}
+                                  className={`flex cursor-pointer flex-col gap-0.5 rounded-xl border p-2.5 text-left transition-all ${
+                                    active
+                                      ? "border-accent bg-accent/10"
+                                      : "border-foreground/12 bg-foreground/[0.02] hover:border-accent/40"
+                                  }`}
+                                >
+                                  <span
+                                    className={`text-sm font-semibold ${
+                                      active ? "text-accent" : "text-foreground"
+                                    }`}
+                                  >
+                                    {opt.title}
+                                  </span>
+                                  <span className="text-[11px] text-muted">{opt.desc}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div className="flex flex-col gap-1.5">
+                            <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                              Link expires
+                            </span>
+                            <Select
+                              selectedKey={inviteExpiry}
+                              onSelectionChange={(key) => setInviteExpiry(String(key))}
+                              aria-label="Invite link expiration"
+                              className="w-full"
+                            >
+                              <Select.Trigger>
+                                <Select.Value />
+                              </Select.Trigger>
+                              <Select.Popover>
+                                <ListBox>
+                                  {INVITE_EXPIRY_PRESETS.map((p) => (
+                                    <ListBoxItem key={p.value} id={p.value} textValue={p.label}>
+                                      {p.label}
+                                    </ListBoxItem>
+                                  ))}
+                                </ListBox>
+                              </Select.Popover>
+                            </Select>
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
+                            <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                              Max signups
+                            </span>
+                            <Select
+                              selectedKey={inviteMaxUses}
+                              onSelectionChange={(key) => setInviteMaxUses(String(key))}
+                              aria-label="Maximum signups"
+                              className="w-full"
+                            >
+                              <Select.Trigger>
+                                <Select.Value />
+                              </Select.Trigger>
+                              <Select.Popover>
+                                <ListBox>
+                                  {MAX_USES_PRESETS.map((p) => (
+                                    <ListBoxItem key={p.value} id={p.value} textValue={p.label}>
+                                      {p.label}
+                                    </ListBoxItem>
+                                  ))}
+                                </ListBox>
+                              </Select.Popover>
+                            </Select>
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <Button
+                            variant="primary"
+                            onPress={createInvite}
+                            isDisabled={creatingInvite}
+                            className="w-full sm:w-auto"
+                          >
+                            {creatingInvite
+                              ? "Creating…"
+                              : createdInvite
+                                ? "Create another invite"
+                                : "Create invite link"}
+                          </Button>
+                        </div>
+                      </div>
+
+                      {/* Existing invite links */}
+                      <div className="flex flex-col gap-2">
+                        <div className="text-xs font-semibold uppercase tracking-wide text-muted">
+                          {loadingInvites
+                            ? "Loading invites…"
+                            : `Active invite links (${invites.length})`}
+                        </div>
+                        {invites.map((inv) => (
+                          <div
+                            key={inv.id}
+                            className="flex flex-col gap-2 rounded-xl border border-foreground/12 px-3 py-2 sm:flex-row sm:items-center"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                                    inv.role === "editor"
+                                      ? "bg-accent/12 text-accent"
+                                      : "bg-foreground/8 text-muted"
+                                  }`}
+                                >
+                                  {inv.role}
+                                </span>
+                                <span className="truncate text-xs">{inv.url}</span>
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-muted">
+                                {inv.expired ? (
+                                  <span className="text-red-500">
+                                    Expired {fmtDate(inv.expiresAt)}
+                                  </span>
+                                ) : inv.exhausted ? (
+                                  <span className="text-red-500">Max uses reached</span>
+                                ) : (
+                                  <>expires {fmtDate(inv.expiresAt)}</>
+                                )}
+                                {" · "}
+                                {inv.maxUses != null
+                                  ? `${inv.uses}/${inv.maxUses} used`
+                                  : `${inv.uses} ${inv.uses === 1 ? "use" : "uses"}`}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2 sm:justify-end">
+                              <CopyButton text={inv.url} label="Copy" />
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onPress={() => revokeInvite(inv.id)}
+                                className="border-red-500/30 text-red-500"
+                              >
+                                Revoke
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <>
                   <p className="text-xs text-muted">
                     Share links open a <strong>read-only</strong> view of the trip for people
                     without an account. Each link has its own password — send it separately
@@ -386,6 +706,8 @@ export function ShareModal({ slug }: { slug: string }) {
                       </div>
                     ))}
                   </div>
+                    </>
+                  )}
                 </div>
               </Modal.Body>
               <Modal.Footer>

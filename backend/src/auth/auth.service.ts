@@ -188,6 +188,26 @@ export class AuthService implements OnModuleInit {
       `SELECT t.slug, tm.role FROM trip_members tm JOIN trips t ON t.id = tm.trip_id WHERE tm.user_id = $1`,
       [u.id]
     );
+    let invitedTrip: {
+      tripId: number;
+      slug: string;
+      title: string;
+      role: "viewer" | "editor";
+    } | null = null;
+    if (u.status === "pending" && u.invited_trip_id) {
+      const { rows: inv } = await this.db.query(
+        `SELECT id, slug, title FROM trips WHERE id = $1`,
+        [u.invited_trip_id]
+      );
+      if (inv.length) {
+        invitedTrip = {
+          tripId: inv[0].id,
+          slug: inv[0].slug,
+          title: inv[0].title,
+          role: u.invited_role === "editor" ? "editor" : "viewer",
+        };
+      }
+    }
     return {
       id: u.id,
       username: u.username,
@@ -198,6 +218,7 @@ export class AuthService implements OnModuleInit {
       role: u.role,
       status: u.status,
       trips: u.id ? rows : [],
+      ...(invitedTrip ? { invitedTrip } : {}),
     };
   }
 

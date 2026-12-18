@@ -10,6 +10,7 @@ import {
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "./auth";
+import { prefGet, prefSet } from "./consent";
 import type { Trip } from "./types";
 
 const LAST_SLUG_KEY = "last_trip_slug";
@@ -35,6 +36,9 @@ const TripContext = createContext<TripState | null>(null);
  *  /share/<token> as a trip slug and the trip navigation replaced the shared
  *  view with links to /share/itinerary & friends. */
 const RESERVED_SEGMENTS = new Set([
+  "privacy",
+  "cookies",
+  "terms",
   "account",
   "admin",
   "audit",
@@ -107,7 +111,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (urlSlug) {
       try {
-        localStorage.setItem(LAST_SLUG_KEY, urlSlug);
+        prefSet(LAST_SLUG_KEY, urlSlug);
       } catch {
         /* private mode */
       }
@@ -143,7 +147,7 @@ export function useTrip(): TripState {
 /** Slug of the last trip opened in this browser (for legacy redirects). */
 export function lastVisitedSlug(): string | null {
   try {
-    return localStorage.getItem(LAST_SLUG_KEY);
+    return prefGet(LAST_SLUG_KEY);
   } catch {
     return null;
   }

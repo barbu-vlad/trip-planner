@@ -25,6 +25,7 @@ export async function signupWithPasskey(data: {
   firstName: string;
   lastName: string;
   avatarUrl: string | null;
+  inviteToken?: string;
 }): Promise<{ message: string }> {
   const { registrationId, options } = await post<{ registrationId: string; options: unknown }>(
     "/auth/signup",

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { TRIP_ICONS } from "@/lib/icons";
+import { prefGet, prefSet } from "@/lib/consent";
 
 /**
  * Light/Dark theme toggle. Syncs across all mounted instances (desktop header,
@@ -16,11 +17,8 @@ export function applyTheme(theme: "light" | "dark") {
   const el = document.documentElement;
   el.classList.toggle("dark", theme === "dark");
   el.setAttribute("data-theme", theme);
-  try {
-    localStorage.setItem("tp-theme", theme);
-  } catch {
-    /* private mode */
-  }
+  // Persisted on the device only when the user consented to preference storage.
+  prefSet("tp-theme", theme);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: theme }));
   }
@@ -28,12 +26,8 @@ export function applyTheme(theme: "light" | "dark") {
 
 export function currentTheme(): "light" | "dark" {
   if (typeof window === "undefined") return "light";
-  try {
-    const stored = localStorage.getItem("tp-theme");
-    if (stored === "light" || stored === "dark") return stored;
-  } catch {
-    /* private mode */
-  }
+  const stored = prefGet("tp-theme");
+  if (stored === "light" || stored === "dark") return stored;
   const attr = document.documentElement.getAttribute("data-theme");
   if (attr === "light" || attr === "dark") return attr;
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";

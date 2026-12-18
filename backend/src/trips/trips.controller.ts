@@ -108,13 +108,39 @@ export class AdminController {
       [id]
     );
     if (!rows.length) throw new NotFoundException("User not found");
+    const u = rows[0];
+
+    // If the user signed up via a trip invite link, automatically assign them
+    // to that trip with the link's permission role and clear the pending invite.
+    let assignedSummary = "";
+    if (u.invited_trip_id) {
+      const role = u.invited_role === "editor" ? "editor" : "viewer";
+      const { rows: tripRows } = await this.db.query(
+        "SELECT id, title FROM trips WHERE id = $1",
+        [u.invited_trip_id]
+      );
+      if (tripRows.length) {
+        await this.db.query(
+          `INSERT INTO trip_members (trip_id, user_id, role) VALUES ($1, $2, $3)
+           ON CONFLICT (trip_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+          [u.invited_trip_id, u.id, role]
+        );
+        assignedSummary = ` and auto-assigned to "${tripRows[0].title}" as ${role}`;
+      }
+      await this.db.query(
+        "UPDATE users SET invited_trip_id = NULL, invited_role = NULL WHERE id = $1",
+        [u.id]
+      );
+    }
+
     await this.audit.log((req as any).user, {
       action: "approve",
       entity: "user",
-      entityId: rows[0].id,
-      summary: `Activated account ${rows[0].full_name} (@${rows[0].username})`,
+      entityId: u.id,
+      tripId: u.invited_trip_id ?? undefined,
+      summary: `Activated account ${u.full_name} (@${u.username})${assignedSummary}`,
     });
-    return { user: await this.auth.publicUser(rows[0]) };
+    return { user: await this.auth.publicUser(u) };
   }
 
   @Post("users/:id/disable")

@@ -9,6 +9,8 @@
  * hardcoded: whatever the booking says is what gets drawn.
  */
 
+import { prefGet, prefSet } from "./consent";
+
 export interface AirportRef {
   code: string | null;
   name: string | null;
@@ -91,7 +93,7 @@ type CacheEntry = { lat: number; lng: number; label: string; at: number } | { mi
 
 function readCache(): Record<string, CacheEntry> {
   try {
-    return JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
+    return JSON.parse(prefGet(CACHE_KEY) || "{}");
   } catch {
     return {};
   }
@@ -99,7 +101,7 @@ function readCache(): Record<string, CacheEntry> {
 
 function writeCache(cache: Record<string, CacheEntry>) {
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+    prefSet(CACHE_KEY, JSON.stringify(cache));
   } catch {
     /* private mode / quota — arcs still work, just without caching */
   }

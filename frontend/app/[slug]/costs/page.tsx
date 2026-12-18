@@ -21,6 +21,7 @@ import { useRates, convert } from "@/lib/rates";
 import { ChatAssistant } from "@/components/ChatAssistant";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
+import { CostSplitEditor } from "@/components/CostSplitEditor";
 import { DateTimeField, TimeOnlyField } from "@/components/DateField";
 import { EmptyState } from "@/components/EmptyState";
 import { useMediaQuery } from "@/lib/useMediaQuery";
@@ -156,6 +157,42 @@ export default function CostsPage() {
   // accordions; phones keep the accordion sections below.
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [activeKind, setActiveKind] = useState<Kind>("accommodations");
+
+  // Batch selection: "kind:id" keys.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const batchState = useOverlayState({ isOpen: batchOpen, onOpenChange: setBatchOpen });
+  const toggleSel = (k: string, id: number) =>
+    setSelected((prev) => {
+      const n = new Set(prev);
+      const key = `${k}:${id}`;
+      if (n.has(key)) n.delete(key);
+      else n.add(key);
+      return n;
+    });
+  const exitSelect = () => {
+    setSelectMode(false);
+    setSelected(new Set());
+  };
+  const confirmBatchDelete = async () => {
+    setBatchBusy(true);
+    const keys = [...selected];
+    const results = await Promise.allSettled(
+      keys.map((key) => {
+        const [k, id] = key.split(":");
+        return api.remove(`/trips/${slug}/${k}`, Number(id));
+      })
+    );
+    const failed = results.filter((r) => r.status === "rejected").length;
+    setBatchBusy(false);
+    batchState.close();
+    exitSelect();
+    refresh();
+    if (failed) toast(`${keys.length - failed} deleted, ${failed} failed`, { variant: "danger" });
+    else toast(`${keys.length} ${keys.length === 1 ? "item" : "items"} deleted`, { variant: "warning" });
+  };
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
@@ -430,8 +467,10 @@ export default function CostsPage() {
         paidInfo={paidLine(a.payers, cur)}
         original={originalLine(a, cur)}
         updated={updatedLabel(a.updated_by, a.updated_at)}
-        onOpen={editable && (() => openEdit("accommodations", a))}
-        onSwipeLeft={editable && (() => requestDelete("accommodations", a.id, a.name))}
+        onOpen={editable && (() => (selectMode ? toggleSel("accommodations", a.id) : openEdit("accommodations", a)))}
+        selectMode={selectMode}
+        selected={selected.has(`accommodations:${a.id}`)}
+        onSwipeLeft={editable && !selectMode && (() => requestDelete("accommodations", a.id, a.name))}
       />
     </div>
   ));
@@ -451,8 +490,10 @@ export default function CostsPage() {
         paidInfo={paidLine(f.payers, cur)}
         original={originalLine(f, cur)}
         updated={updatedLabel(f.updated_by, f.updated_at)}
-        onOpen={editable && (() => openEdit("flights", f))}
-        onSwipeLeft={editable && (() => requestDelete("flights", f.id, f.route || f.airline || f.code || "Flight"))}
+        onOpen={editable && (() => (selectMode ? toggleSel("flights", f.id) : openEdit("flights", f)))}
+        selectMode={selectMode}
+        selected={selected.has(`flights:${f.id}`)}
+        onSwipeLeft={editable && !selectMode && (() => requestDelete("flights", f.id, f.route || f.airline || f.code || "Flight"))}
       />
     </div>
   ));
@@ -472,8 +513,10 @@ export default function CostsPage() {
         paidInfo={paidLine(t.payers, cur)}
         original={originalLine(t, cur)}
         updated={updatedLabel(t.updated_by, t.updated_at)}
-        onOpen={editable && (() => openEdit("transports", t))}
-        onSwipeLeft={editable && (() => requestDelete("transports", t.id, t.title))}
+        onOpen={editable && (() => (selectMode ? toggleSel("transports", t.id) : openEdit("transports", t)))}
+        selectMode={selectMode}
+        selected={selected.has(`transports:${t.id}`)}
+        onSwipeLeft={editable && !selectMode && (() => requestDelete("transports", t.id, t.title))}
       />
     </div>
   ));
@@ -507,8 +550,10 @@ export default function CostsPage() {
         paidInfo={paidLine(a.payers, cur)}
         original={originalLine(a, cur)}
         updated={updatedLabel(a.updated_by, a.updated_at)}
-        onOpen={editable && (() => openEdit("activities", a))}
-        onSwipeLeft={editable && (() => requestDelete("activities", a.id, a.title))}
+        onOpen={editable && (() => (selectMode ? toggleSel("activities", a.id) : openEdit("activities", a)))}
+        selectMode={selectMode}
+        selected={selected.has(`activities:${a.id}`)}
+        onSwipeLeft={editable && !selectMode && (() => requestDelete("activities", a.id, a.title))}
       />
     </div>
   ));
@@ -620,6 +665,15 @@ export default function CostsPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusFilterChips chipClassName="min-h-9 px-3 py-1.5 text-xs" />
+          {editable && (
+            <Button
+              size="sm"
+              variant={selectMode ? "primary" : "secondary"}
+              onPress={() => (selectMode ? exitSelect() : setSelectMode(true))}
+            >
+              {selectMode ? "Done" : "Select"}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -978,6 +1032,61 @@ export default function CostsPage() {
       {/* Booking assistant — available on the costs page too. */}
       <ChatAssistant onChanged={refresh} />
 
+      {selectMode && (
+        <div className="fixed inset-x-3 bottom-4 z-40 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/80 bg-surface p-3 shadow-lg">
+          <span className="text-sm font-semibold">{selected.size} selected</span>
+          <span className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => {
+                const ids: Record<Kind, { id: number }[]> = {
+                  accommodations: visAccommodations,
+                  flights: visFlights,
+                  transports: visTransports,
+                  activities: visActivities,
+                };
+                const kinds = (isDesktop ? [activeKind] : (Object.keys(ids) as Kind[]));
+                const keys = kinds.flatMap((kk) => ids[kk].map((x) => `${kk}:${x.id}`));
+                const all = keys.length > 0 && keys.every((k) => selected.has(k));
+                setSelected((prev) => {
+                  const n = new Set(prev);
+                  keys.forEach((k) => (all ? n.delete(k) : n.add(k)));
+                  return n;
+                });
+              }}
+            >
+              {isDesktop ? "Select all in tab" : "Select all"}
+            </Button>
+            <Button size="sm" variant="ghost" onPress={exitSelect}>Cancel</Button>
+            <Button size="sm" variant="danger" isDisabled={selected.size === 0} onPress={() => batchState.open()}>
+              <Icon name="trash" /> Delete
+            </Button>
+          </span>
+        </div>
+      )}
+
+      <Modal state={batchState}>
+        <Modal.Backdrop>
+          <Modal.Container size="sm">
+            <Modal.Dialog>
+              <Modal.Header>
+                <Modal.Heading>Delete {selected.size} {selected.size === 1 ? "item" : "items"}?</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body>
+                <p className="text-sm text-muted">
+                  This will permanently remove the selected items from the trip and its costs. This action cannot be undone.
+                </p>
+              </Modal.Body>
+              <Modal.Footer>
+                <Button variant="ghost" onPress={batchState.close}>Cancel</Button>
+                <Button variant="danger" isPending={batchBusy} onPress={confirmBatchDelete}>Delete</Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
+
       {/* Delete confirmation — every delete (list swipe or editor button)
           lands here first. */}
       <Modal state={deleteState}>
@@ -1202,7 +1311,10 @@ const updatedLabel = (by?: string | null, at?: string | null) =>
     ? `Updated by ${by} · ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
     : null;
 
-function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info, paidInfo, original, image, photoSlot, planStatus, onStatusChange, onOpen, onSwipeLeft }: {
+function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info, paidInfo, original, image, photoSlot, planStatus, onStatusChange, onOpen, onSwipeLeft, selectMode, selected }: {
+  /** Batch-select mode: shows a checkbox and highlights when selected. */
+  selectMode?: boolean;
+  selected?: boolean;
   title: string;
   /** Draft/confirmed workflow state, always shown as a chip. */
   planStatus?: string | null;
@@ -1310,8 +1422,18 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
         style={dx ? { transform: `translateX(${dx}px)` } : undefined}
         className={`group card-lift relative flex h-full flex-col overflow-hidden rounded-2xl border border-border/80 bg-surface shadow-2xs ${
           onOpen ? "cursor-pointer select-none" : ""
-        } ${dx ? "" : "transition-transform duration-200"}`}
+        } ${dx ? "" : "transition-transform duration-200"} ${selected ? "ring-2 ring-accent" : ""}`}
       >
+      {selectMode && (
+        <span
+          aria-hidden
+          className={`absolute left-2 top-2 z-10 flex size-6 items-center justify-center rounded-md border-2 text-xs ${
+            selected ? "border-accent bg-accent text-white" : "border-border bg-surface/90"
+          }`}
+        >
+          {selected && <Icon name="check" />}
+        </span>
+      )}
       {image ? (
         <AssetImage
           src={image}
@@ -1330,13 +1452,32 @@ function ItemCard({ title, subtitle, meta, badge, cost, perPerson, updated, info
             <div className="font-semibold leading-snug text-foreground">{title}</div>
             {subtitle && <div className="mt-0.5 truncate text-xs text-muted">{subtitle}</div>}
           </div>
-          {onOpen && (
-            <span
-              aria-hidden
-              className="flex size-7 shrink-0 items-center justify-center rounded-lg text-xs text-muted/60 transition-colors group-hover:bg-accent/10 group-hover:text-accent"
-            >
-              <Icon name="edit" />
-            </span>
+          {(onOpen || onSwipeLeft) && !selectMode && (
+            <div className="flex shrink-0 items-center gap-0.5">
+              {onOpen && (
+                <span
+                  aria-hidden
+                  className="flex size-7 items-center justify-center rounded-lg text-xs text-muted/60 transition-colors group-hover:bg-accent/10 group-hover:text-accent"
+                >
+                  <Icon name="edit" />
+                </span>
+              )}
+              {onSwipeLeft && (
+                <button
+                  type="button"
+                  aria-label={`Delete ${title}`}
+                  title="Delete"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSwipeLeft();
+                  }}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-xs text-muted/60 transition-colors hover:bg-danger/10 hover:text-danger"
+                >
+                  <Icon name="trash" />
+                </button>
+              )}
+            </div>
           )}
         </div>
         <div className="mt-auto flex items-end justify-between gap-3 border-t border-border/60 pt-2.5">
@@ -1479,11 +1620,15 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
   const [saving, setSaving] = useState(false);
   const [lastKind, setLastKind] = useState(kind);
   const [lastId, setLastId] = useState<number | null>(item?.id ?? null);
+  const [wasOpen, setWasOpen] = useState(false);
+  const [splitKey, setSplitKey] = useState(0);
 
-  // Re-initialize form when a different item (or add mode) is opened.
-  if ((kind !== lastKind || (item?.id ?? null) !== lastId) && state.isOpen) {
+  // Re-initialize form when opened or when a different item (or add mode) is selected.
+  if (state.isOpen && (!wasOpen || kind !== lastKind || (item?.id ?? null) !== lastId)) {
+    setWasOpen(true);
     setLastKind(kind);
     setLastId(item?.id ?? null);
+    setSplitKey((n) => n + 1);
     const initForm = blankForm(kind, item);
     if (
       item &&
@@ -1524,6 +1669,8 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
           }))
         : []
     );
+  } else if (!state.isOpen && wasOpen) {
+    setWasOpen(false);
   }
 
   const setValue = (k: string) => (v: unknown) =>
@@ -1601,13 +1748,13 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
       if (savedId != null) {
         await api.put(`/trips/${slugRef}/${kind}/${savedId}/assignments`, {
           assignments: pax
-            .filter((p) => p.userId)
+            .filter((p) => p.userId && Number(p.cost) > 0)
             .map((p) => ({ userId: Number(p.userId), costRon: toTrip(p.cost) })),
         });
         // And who actually paid (settlement / Splitwise-style).
         await api.put(`/trips/${slugRef}/${kind}/${savedId}/payers`, {
           payers: paid
-            .filter((p) => p.userId)
+            .filter((p) => p.userId && Number(p.cost) > 0)
             .map((p) => ({ userId: Number(p.userId), paidRon: toTrip(p.cost) })),
         });
       }
@@ -1895,176 +2042,16 @@ function EditorModal({ state, kind, item, slugRef, memberUsers, tripCurrency, ra
                     )}
                   </div>
                   {field("cost_ron", "Total price", "number", currencySymbol(currency))}
-                    <div className="flex flex-col gap-2 sm:col-span-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <Label>Split between (default: everyone)</Label>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onPress={() =>
-                            setPax((prev) => [...prev, { userId: "", cost: "" }])
-                          }
-                        >
-                          + Add
-                        </Button>
-                      </div>
-                      {pax.length === 0 && (
-                        <p className="text-xs text-muted">
-                          No assignment — this item is shared by all
-                          participants (the default).
-                        </p>
-                      )}
-                      {pax.map((row, idx) => {
-                        const taken = new Set(
-                          pax.filter((_, i) => i !== idx).map((r) => r.userId)
-                        );
-                        return (
-                          <div key={idx} className="flex flex-wrap items-center gap-2">
-                            <Select
-                              selectedKey={row.userId || null}
-                              onSelectionChange={(key) =>
-                                setPax((prev) =>
-                                  prev.map((r, i) =>
-                                    i === idx ? { ...r, userId: String(key ?? "") } : r
-                                  )
-                                )
-                              }
-                              aria-label="Person this share is assigned to"
-                              className="min-w-40 flex-1"
-                            >
-                              <Select.Trigger className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-foreground/10 bg-foreground/5 px-2.5 py-2 text-left text-sm hover:border-accent/40">
-                                {row.userId ? (
-                                  <Select.Value />
-                                ) : (
-                                  <span className="text-muted/70">Select person…</span>
-                                )}
-                                <Select.Indicator className="ml-auto shrink-0" />
-                              </Select.Trigger>
-                              <Select.Popover>
-                                <ListBox>
-                                  {memberUsers
-                                    .filter((u) => !taken.has(String(u.id)))
-                                    .map((u) => (
-                                      <ListBoxItem key={String(u.id)} id={String(u.id)} textValue={u.fullName}>
-                                        {u.fullName}
-                                      </ListBoxItem>
-                                    ))}
-                                </ListBox>
-                              </Select.Popover>
-                            </Select>
-                            <InputGroup className="w-40 shrink-0">
-                              <InputGroup.Input
-                                type="number"
-                                inputMode="decimal"
-                                placeholder="Amount"
-                                value={row.cost}
-                                onChange={(e) =>
-                                  setPax((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx ? { ...r, cost: e.target.value } : r
-                                    )
-                                  )
-                                }
-                              />
-                              <InputGroup.Suffix>{currencySymbol(currency)}</InputGroup.Suffix>
-                            </InputGroup>
-                            <button
-                              type="button"
-                              className="text-sm text-danger underline-offset-2 hover:underline"
-                              onClick={() =>
-                                setPax((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                <div className="flex flex-col gap-2 sm:col-span-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label>Paid by</Label>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onPress={() => setPaid((prev) => [...prev, { userId: "", cost: "" }])}
-                    >
-                      + Add
-                    </Button>
-                  </div>
-                  {paid.length === 0 && (
-                    <p className="text-xs text-muted">
-                      No payer recorded — this item is skipped in the settle-up
-                      calculation.
-                    </p>
-                  )}
-                  {paid.map((row, idx) => {
-                    const taken = new Set(
-                      paid.filter((_, i) => i !== idx).map((r) => r.userId)
-                    );
-                    return (
-                      <div key={idx} className="flex flex-wrap items-center gap-2">
-                        <Select
-                          selectedKey={row.userId || null}
-                          onSelectionChange={(key) =>
-                            setPaid((prev) =>
-                              prev.map((r, i) =>
-                                i === idx ? { ...r, userId: String(key ?? "") } : r
-                              )
-                            )
-                          }
-                          aria-label="Person who paid this item"
-                          className="min-w-40 flex-1"
-                        >
-                          <Select.Trigger className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-foreground/10 bg-foreground/5 px-2.5 py-2 text-left text-sm hover:border-accent/40">
-                            {row.userId ? (
-                              <Select.Value />
-                            ) : (
-                              <span className="text-muted/70">Select person…</span>
-                            )}
-                            <Select.Indicator className="ml-auto shrink-0" />
-                          </Select.Trigger>
-                          <Select.Popover>
-                            <ListBox>
-                              {memberUsers
-                                .filter((u) => !taken.has(String(u.id)))
-                                .map((u) => (
-                                  <ListBoxItem key={String(u.id)} id={String(u.id)} textValue={u.fullName}>
-                                    {u.fullName}
-                                  </ListBoxItem>
-                                ))}
-                            </ListBox>
-                          </Select.Popover>
-                        </Select>
-                        <InputGroup className="w-40 shrink-0">
-                          <InputGroup.Input
-                            type="number"
-                            inputMode="decimal"
-                            placeholder="Amount paid"
-                            value={row.cost}
-                            onChange={(e) =>
-                              setPaid((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, cost: e.target.value } : r
-                                )
-                              )
-                            }
-                          />
-                          <InputGroup.Suffix>{currencySymbol(currency)}</InputGroup.Suffix>
-                        </InputGroup>
-                        <button
-                          type="button"
-                          className="text-sm text-danger underline-offset-2 hover:underline"
-                          onClick={() =>
-                            setPaid((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+                  <CostSplitEditor
+                    key={splitKey}
+                    totalCost={Number(form.cost_ron) || 0}
+                    currency={currency}
+                    memberUsers={memberUsers}
+                    paid={paid}
+                    onPaidChange={setPaid}
+                    pax={pax}
+                    onPaxChange={setPax}
+                  />
                 </EditorSection>
 
                 {/* ---------- Location, photo & notes (kind-specific) ---------- */}

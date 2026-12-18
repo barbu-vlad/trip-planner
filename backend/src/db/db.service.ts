@@ -231,6 +231,22 @@ export class DbService implements OnModuleDestroy {
       CREATE INDEX IF NOT EXISTS share_links_trip_idx ON share_links(trip_id);
     `);
 
+    // ---- Trip invite links (new-user signup with pre-set trip & role) ----
+    await q(`
+      CREATE TABLE IF NOT EXISTS invite_links (
+        id SERIAL PRIMARY KEY,
+        trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+        token TEXT UNIQUE NOT NULL,
+        role TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('viewer','editor')),
+        expires_at TIMESTAMPTZ,
+        max_uses INTEGER,
+        uses INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS invite_links_trip_idx ON invite_links(trip_id);
+    `);
+
     // ---- Users & passkeys ----
     await q(`
       CREATE TABLE IF NOT EXISTS users (
@@ -261,9 +277,13 @@ export class DbService implements OnModuleDestroy {
     `);
 
     // Users now pick a username at signup; name is split first/last.
+    // Invited users also record the trip & role from their invite link so
+    // admin approval automatically assigns them.
     await q(`
       ALTER TABLE users ADD COLUMN IF NOT EXISTS first_name TEXT;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS last_name TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS invited_trip_id INTEGER REFERENCES trips(id) ON DELETE SET NULL;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS invited_role TEXT CHECK (invited_role IN ('viewer','editor'));
     `);
     // Backfill existing rows: split full_name, derive a username when missing.
     await q(`

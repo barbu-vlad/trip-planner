@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button, Modal, useOverlayState } from "@heroui/react";
+import { getConsent, prefGet, prefSet } from "@/lib/consent";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -41,7 +42,7 @@ export default function InstallPrompt() {
 
   useEffect(() => {
     // Installed already / dismissed forever → never show.
-    if (isStandalone() || localStorage.getItem("pwa-dismissed") === "1") return;
+    if (isStandalone() || prefGet("pwa-dismissed") === "1") return;
 
     setIos(isIOS());
 
@@ -55,6 +56,8 @@ export default function InstallPrompt() {
     // show only when there is something actionable (native event or iOS
     // instructions) — browsers that never offer installation stay quiet.
     const timer = setTimeout(() => {
+      // Never stack the install modal on top of the cookie banner.
+      if (getConsent() === null) return;
       if (deferredRef.current || isIOS()) setOpen(true);
     }, 3500);
 
@@ -65,7 +68,7 @@ export default function InstallPrompt() {
   }, []);
 
   const close = () => {
-    localStorage.setItem("pwa-dismissed", "1");
+    prefSet("pwa-dismissed", "1");
     setOpen(false);
   };
 
@@ -77,7 +80,7 @@ export default function InstallPrompt() {
     deferredRef.current = null;
     if (outcome === "accepted") {
       // Installed — the flag keeps the modal away for good.
-      localStorage.setItem("pwa-dismissed", "1");
+      prefSet("pwa-dismissed", "1");
       setOpen(false);
     } else {
       // Native prompt declined: close quietly but let a later visit try

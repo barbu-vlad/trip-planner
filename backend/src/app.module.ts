@@ -9,6 +9,7 @@ import { FlightsModule } from "./flights/flights.module";
 import { McpModule } from "./mcp/mcp.module";
 import { AssistantModule } from "./assistant/assistant.module";
 import { ShareModule } from "./share/share.module";
+import { InvitesModule } from "./invites/invites.module";
 import { NearbyModule } from "./nearby/nearby.module";
 import { HealthController } from "./health/health.controller";
 import { SeedService } from "./seed/seed.service";
@@ -31,6 +32,7 @@ import { SeedService } from "./seed/seed.service";
     McpModule,
     AssistantModule,
     ShareModule,
+    InvitesModule,
     NearbyModule,
   ],
   controllers: [HealthController],

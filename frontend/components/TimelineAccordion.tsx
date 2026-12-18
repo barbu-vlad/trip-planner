@@ -27,6 +27,7 @@ export function TimelineAccordion({
   updated,
   defaultOpen = false,
   editHref,
+  onDelete,
   accent,
   children,
 }: {
@@ -40,6 +41,7 @@ export function TimelineAccordion({
   updated?: string | null;
   defaultOpen?: boolean;
   editHref?: string;
+  onDelete?: () => void;
   accent?: string | null;
   children: ReactNode;
 }) {
@@ -83,38 +85,56 @@ export function TimelineAccordion({
           </span>
         );
 
+        const deleteBtn = onDelete ? (
+          <button
+            type="button"
+            aria-label={typeof title === "string" ? `Delete ${title}` : "Delete item"}
+            title="Delete"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-xs text-muted/60 transition-colors hover:bg-danger/10 hover:text-danger"
+          >
+            <Icon name="trash" />
+          </button>
+        ) : null;
+
         return (
           <>
             {/* ---------- Mobile (<sm): clean stacked header ---------- */}
             <div className="sm:hidden">
-              <button
-                type="button"
-                aria-expanded={open}
-                className="flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left focus:outline-none"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="line-clamp-2 font-semibold leading-snug text-foreground">
-                    {title}
+              <div className="flex w-full items-start gap-1.5 px-3 py-2.5">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left focus:outline-none"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="line-clamp-2 font-semibold leading-snug text-foreground">
+                      {title}
+                    </span>
+                    {subtitle && (
+                      <span className="mt-0.5 block text-xs leading-snug text-muted">
+                        {subtitle}
+                      </span>
+                    )}
                   </span>
-                  {subtitle && (
-                    <span className="mt-0.5 block text-xs leading-snug text-muted">
-                      {subtitle}
+                  {image && (
+                    <span className="h-12 w-16 shrink-0 overflow-hidden rounded-lg ring-1 ring-foreground/10">
+                      <AssetImage
+                        src={image}
+                        alt=""
+                        width={80}
+                        height={60}
+                        className="h-full w-full object-cover"
+                      />
                     </span>
                   )}
-                </span>
-                {image && (
-                  <span className="h-12 w-16 shrink-0 overflow-hidden rounded-lg ring-1 ring-foreground/10">
-                    <AssetImage
-                      src={image}
-                      alt=""
-                      width={80}
-                      height={60}
-                      className="h-full w-full object-cover"
-                    />
-                  </span>
-                )}
+                </button>
+                {deleteBtn && <span className="mt-0.5">{deleteBtn}</span>}
                 <span className="mt-0.5">{chevron}</span>
-              </button>
+              </div>
               {chips && (
                 <div
                   className="flex items-center justify-between gap-2 px-3 pb-2.5"
@@ -187,6 +207,7 @@ export function TimelineAccordion({
                 </span>
               )}
 
+              {deleteBtn}
               {chevron}
             </div>
           </>

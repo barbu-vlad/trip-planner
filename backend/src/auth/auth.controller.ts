@@ -174,6 +174,41 @@ export class AuthController {
     if (existing.length) throw new ConflictException("That username is already taken");
 
     const fullName = [firstName, lastName].filter(Boolean).join(" ");
+
+    // Optional trip invite link: validate it now and carry the trip + role
+    // into signupVerify so admin approval auto-assigns the user.
+    let invite: {
+      id: number;
+      tripId: number;
+      role: "viewer" | "editor";
+      tripTitle: string;
+    } | null = null;
+    if (typeof body?.inviteToken === "string" && body.inviteToken.trim()) {
+      const token = body.inviteToken.trim();
+      const { rows: invRows } = await this.db.query(
+        `SELECT il.id, il.trip_id, il.role, il.expires_at, il.max_uses, il.uses, t.title
+         FROM invite_links il JOIN trips t ON t.id = il.trip_id
+         WHERE il.token = $1`,
+        [token]
+      );
+      if (!invRows.length) {
+        throw new BadRequestException("This invite link is no longer valid");
+      }
+      const inv = invRows[0];
+      if (inv.expires_at && new Date(inv.expires_at).getTime() < Date.now()) {
+        throw new BadRequestException("This invite link has expired");
+      }
+      if (inv.max_uses != null && inv.uses >= inv.max_uses) {
+        throw new BadRequestException("This invite link has reached its maximum number of uses");
+      }
+      invite = {
+        id: inv.id,
+        tripId: inv.trip_id,
+        role: inv.role === "editor" ? "editor" : "viewer",
+        tripTitle: inv.title,
+      };
+    }
+
     const options = await this.auth.registrationOptions({
       userName: username,
       userDisplayName: fullName,
@@ -186,6 +221,7 @@ export class AuthController {
       lastName,
       fullName,
       avatarUrl: avatarUrl || null,
+      invite,
     });
     return { registrationId, options };
   }
@@ -204,12 +240,32 @@ export class AuthController {
       throw new BadRequestException("Passkey verification failed");
     }
     const cred = verification.registrationInfo.credential;
+    const inv = entry.invite as {
+      id: number;
+      tripId: number;
+      role: "viewer" | "editor";
+      tripTitle: string;
+    } | null;
     const { rows } = await this.db.query(
-      `INSERT INTO users (username, first_name, last_name, full_name, avatar_url, status)
-       VALUES ($1, $2, $3, $4, $5, 'pending') RETURNING *`,
-      [entry.username, entry.firstName, entry.lastName || null, entry.fullName, entry.avatarUrl]
+      `INSERT INTO users (username, first_name, last_name, full_name, avatar_url, status, invited_trip_id, invited_role)
+       VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7) RETURNING *`,
+      [
+        entry.username,
+        entry.firstName,
+        entry.lastName || null,
+        entry.fullName,
+        entry.avatarUrl,
+        inv?.tripId ?? null,
+        inv?.role ?? null,
+      ]
     );
     const user = rows[0];
+    if (inv) {
+      await this.db.query(
+        `UPDATE invite_links SET uses = uses + 1 WHERE id = $1`,
+        [inv.id]
+      );
+    }
     await this.db.query(
       `INSERT INTO passkey_credentials (user_id, credential_id, public_key, counter, transports)
        VALUES ($1, $2, $3, $4, $5)`,
@@ -226,12 +282,17 @@ export class AuthController {
       action: "signup",
       entity: "user",
       entityId: user.id,
-      summary: `${user.full_name} (@${user.username}) signed up — waiting for approval`,
+      tripId: inv?.tripId ?? undefined,
+      summary: inv
+        ? `${user.full_name} (@${user.username}) signed up via invite to "${inv.tripTitle}" (${inv.role}) — waiting for approval`
+        : `${user.full_name} (@${user.username}) signed up — waiting for approval`,
     });
     return {
       ok: true,
       status: "pending",
-      message: "Account created. An admin needs to activate it and assign you to a trip.",
+      message: inv
+        ? `Account created. Once an admin approves it, you'll automatically be added to "${inv.tripTitle}" as ${inv.role}.`
+        : "Account created. An admin needs to activate it and assign you to a trip.",
     };
   }
 

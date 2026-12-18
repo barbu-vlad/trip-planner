@@ -224,10 +224,19 @@ export default function AdminPage() {
           <Reveal key={u.id} delay={i * 50}>
             <div className="glass card-lift flex flex-wrap items-center gap-3 rounded-2xl p-4">
               <Avatar user={u} />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate font-semibold">{u.fullName}</span>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex flex-wrap items-center gap-1.5 font-semibold">
+                  <span className="truncate">{u.fullName}</span>
+                  {u.invitedTrip && (
+                    <Chip size="sm" color="accent" variant="soft">
+                      Invited to {u.invitedTrip.title} · {u.invitedTrip.role}
+                    </Chip>
+                  )}
+                </span>
                 <span className="text-xs text-muted">
+                  {u.username ? `@${u.username} · ` : ""}
                   {u.avatarUrl ? "photo added" : "no photo"}
+                  {u.invitedTrip ? " · auto-assigned on activation" : ""}
                 </span>
               </div>
               <Button

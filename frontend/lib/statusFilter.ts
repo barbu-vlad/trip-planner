@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { prefGet, prefSet } from "./consent";
 
 /**
  * Global draft/confirmed filter shared by the itinerary, the map and the
@@ -20,7 +21,7 @@ function hydrate() {
   if (hydrated || typeof window === "undefined") return;
   hydrated = true;
   try {
-    const v = localStorage.getItem(KEY);
+    const v = prefGet(KEY);
     if (v === "draft" || v === "confirmed" || v === "all") current = v;
   } catch {
     /* private mode */
@@ -31,7 +32,7 @@ function hydrate() {
 export function setStatusFilter(v: StatusFilter) {
   current = v;
   try {
-    localStorage.setItem(KEY, v);
+    prefSet(KEY, v);
   } catch {
     /* private mode */
   }
