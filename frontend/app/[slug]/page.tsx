@@ -927,37 +927,14 @@ export default function ItineraryPage() {
             !isDesktop && mobilePane === "map" ? "hidden" : ""
           }`}
         >
-          {/* Quick Day Jump Strip */}
+          {/* Quick Day Jump Strip — scalable horizontal rail with edge fades,
+              left/right scroll buttons, wheel-to-scroll & active-day tracking. */}
           {days.length > 1 && (
-            <div
-              aria-label="Jump to day"
-              className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto pb-0.5"
-            >
-              {days.map((d, idx) => {
-                const shortDate = d.date
-                  ? new Date(d.date + "T00:00:00").toLocaleDateString("en-GB", {
-                      day: "numeric",
-                      month: "short",
-                    })
-                  : "TBD";
-                const isCurr = activeDayKey ? activeDayKey === d.key : idx === 0;
-                return (
-                  <button
-                    key={d.key}
-                    type="button"
-                    onClick={() => jumpToDay(d.key)}
-                    className={`inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
-                      isCurr
-                        ? "border-accent/45 bg-accent/10 font-semibold text-accent"
-                        : "border-border/70 bg-surface text-muted hover:border-accent/30 hover:text-foreground"
-                    }`}
-                  >
-                    <span className="font-semibold">Day {idx + 1}</span>
-                    <span className="font-mono text-[11px] opacity-80">{shortDate}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <DayJumpStrip
+              days={days}
+              activeDayKey={activeDayKey}
+              onJump={jumpToDay}
+            />
           )}
 
           <ScrollFade className="lg:min-h-0 lg:flex-1">
@@ -1110,6 +1087,136 @@ export default function ItineraryPage() {
           </Modal.Container>
         </Modal.Backdrop>
       </Modal>
+    </div>
+  );
+}
+
+/**
+ * Scalable horizontal day jump strip: supports any number of trip days with
+ * left/right scroll buttons, edge fades, mouse-wheel horizontal scrolling, and
+ * auto-centering of the active day pill.
+ */
+function DayJumpStrip({
+  days,
+  activeDayKey,
+  onJump,
+}: {
+  days: { key: string; date: string | null }[];
+  activeDayKey: string | null;
+  onJump: (dayKey: string) => void;
+}) {
+  const railRef = useRef<HTMLDivElement>(null);
+  const [canL, setCanL] = useState(false);
+  const [canR, setCanR] = useState(false);
+
+  const syncScroll = () => {
+    const el = railRef.current;
+    if (!el) return;
+    const overflows = el.scrollWidth > el.clientWidth + 4;
+    setCanL(overflows && el.scrollLeft > 4);
+    setCanR(overflows && el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+
+  useEffect(() => {
+    syncScroll();
+    const t = window.setTimeout(syncScroll, 120);
+    window.addEventListener("resize", syncScroll);
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined" && railRef.current) {
+      ro = new ResizeObserver(syncScroll);
+      ro.observe(railRef.current);
+    }
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("resize", syncScroll);
+      ro?.disconnect();
+    };
+  }, [days.length]);
+
+  // Keep the active day pill scrolled into view when navigating days.
+  useEffect(() => {
+    if (!activeDayKey || !railRef.current) return;
+    const btn = railRef.current.querySelector<HTMLElement>(
+      `[data-day-pill="${CSS.escape(activeDayKey)}"]`
+    );
+    btn?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }, [activeDayKey]);
+
+  const scrollByDir = (dir: -1 | 1) => {
+    const el = railRef.current;
+    if (!el) return;
+    const step = Math.max(180, Math.round(el.clientWidth * 0.6));
+    el.scrollBy({ left: dir * step, behavior: "smooth" });
+  };
+
+  return (
+    <div className="relative shrink-0">
+      <div
+        ref={railRef}
+        aria-label="Jump to day"
+        onScroll={syncScroll}
+        onWheel={(e) => {
+          const el = railRef.current;
+          if (!el || el.scrollWidth <= el.clientWidth + 4) return;
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            e.preventDefault();
+            el.scrollLeft += e.deltaY;
+          }
+        }}
+        className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 scroll-smooth"
+      >
+        {days.map((d, idx) => {
+          const shortDate = d.date
+            ? new Date(d.date + "T00:00:00").toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+              })
+            : "TBD";
+          const isCurr = activeDayKey ? activeDayKey === d.key : idx === 0;
+          return (
+            <button
+              key={d.key}
+              data-day-pill={d.key}
+              type="button"
+              onClick={() => onJump(d.key)}
+              className={`inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                isCurr
+                  ? "border-accent/45 bg-accent/10 font-semibold text-accent"
+                  : "border-border/70 bg-surface text-muted hover:border-accent/30 hover:text-foreground"
+              }`}
+            >
+              <span className="font-semibold">Day {idx + 1}</span>
+              <span className="font-mono text-[11px] opacity-80">{shortDate}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {canL && (
+        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center bg-gradient-to-r from-background via-background/90 to-transparent pr-4">
+          <button
+            type="button"
+            aria-label="Scroll days left"
+            onClick={() => scrollByDir(-1)}
+            className="pointer-events-auto flex size-7 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-surface text-xs text-foreground shadow-sm transition-colors hover:border-accent/50 hover:text-accent"
+          >
+            <Icon name="chevronDown" className="rotate-90 text-[10px]" />
+          </button>
+        </div>
+      )}
+
+      {canR && (
+        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center bg-gradient-to-l from-background via-background/90 to-transparent pl-4">
+          <button
+            type="button"
+            aria-label="Scroll days right"
+            onClick={() => scrollByDir(1)}
+            className="pointer-events-auto flex size-7 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-surface text-xs text-foreground shadow-sm transition-colors hover:border-accent/50 hover:text-accent"
+          >
+            <Icon name="chevronDown" className="-rotate-90 text-[10px]" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
