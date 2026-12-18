@@ -9,7 +9,6 @@ import { useAuth } from "@/lib/auth";
 import { TimelineAccordion } from "@/components/TimelineAccordion";
 import { TimelineBullet, bulletMeta, chipTint, TIMELINE_STYLE } from "@/components/TimelineBullet";
 import { PhotoSlot } from "@/components/PhotoSlot";
-import { ChatAssistant } from "@/components/ChatAssistant";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { EmptyState } from "@/components/EmptyState";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
@@ -1081,9 +1080,6 @@ export default function ItineraryPage() {
           </div>
         )}
       </div>
-
-      {/* Co-Pilot booking assistant */}
-      <ChatAssistant onChanged={refresh} />
 
       {/* Delete confirmation modal */}
       <Modal state={deleteState}>

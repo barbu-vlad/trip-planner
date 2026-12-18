@@ -9,6 +9,7 @@ import { onAssistantSeed } from "@/lib/assistantBus";
 import { parseFlightRefs } from "@/lib/flightArc";
 import { setPendingFocus } from "@/lib/focusBus";
 import { useRates, convert } from "@/lib/rates";
+import { notifyTripDataChanged } from "@/lib/useTripData";
 import { Icon, type IconName } from "@/components/Icon";
 
 /**
@@ -242,6 +243,23 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
   const [photoOverrides, setPhotoOverrides] = useState<Record<string, string>>({});
   /** Wikipedia/Wikimedia photo suggestions per proposal card. */
   const [suggestions, setSuggestions] = useState<Record<string, PhotoSuggestion | null>>({});
+
+  // ChatAssistant is mounted once in Shell so it stays open with the same
+  // session when navigating between pages of a trip. Only reset the
+  // conversation if the user switches to a DIFFERENT trip.
+  const activeTripRef = useRef<string | null>(slug);
+  useEffect(() => {
+    if (!slug) return;
+    if (activeTripRef.current && activeTripRef.current !== slug) {
+      setMessages([]);
+      setHistoryStart(0);
+      setPending(null);
+      setPhotoOverrides({});
+      setSuggestions({});
+      setError(null);
+    }
+    activeTripRef.current = slug;
+  }, [slug]);
 
   // Lazily fetch a photo suggestion for every image-less proposal so the
   // user doesn't have to find and attach a picture themselves.
@@ -539,6 +557,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
               ];
         });
         onChanged?.();
+        notifyTripDataChanged(slug);
       } catch {
         setMessages((m) =>
           m.map((mm, i) =>
@@ -578,6 +597,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     setOpen(false);
     if (!pendingFocus) return;
     onChanged?.();
+    notifyTripDataChanged(slug);
     setPendingFocus(pendingFocus);
     setPending(null);
     if (slug) router.push(`/${slug}`);

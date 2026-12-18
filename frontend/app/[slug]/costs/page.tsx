@@ -18,7 +18,6 @@ import { useAuth } from "@/lib/auth";
 import { currencySymbol, fmtDate, money } from "@/lib/types";
 import type { Accommodation, Activity, Flight, Transport, ItemAssignment, ItemPayer, AssignedUser } from "@/lib/types";
 import { useRates, convert } from "@/lib/rates";
-import { ChatAssistant } from "@/components/ChatAssistant";
 import { StatusFilterChips } from "@/components/StatusFilterChips";
 import { StatusSelect, type PlanStatus } from "@/components/StatusSelect";
 import { CostSplitEditor } from "@/components/CostSplitEditor";
@@ -1028,9 +1027,6 @@ export default function CostsPage() {
         onSaved={refresh}
         onDelete={deleteFromModal}
       />
-
-      {/* Booking assistant — available on the costs page too. */}
-      <ChatAssistant onChanged={refresh} />
 
       {selectMode && (
         <div className="fixed inset-x-3 bottom-4 z-40 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/80 bg-surface p-3 shadow-lg">

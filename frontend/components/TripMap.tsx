@@ -19,7 +19,6 @@ import { useMapFocus } from "../lib/mapFocusBus";
 import Reveal from "./Reveal";
 import { Icon, faSvg, type IconName } from "./Icon";
 import { bulletMeta } from "./TimelineBullet";
-import { ChatAssistant } from "./ChatAssistant";
 
 import { resolveTripAirport } from "@/lib/useRouteLegs";
 import {
@@ -1949,9 +1948,6 @@ export default function TripMap({ embedded = false }: { embedded?: boolean }) {
           )}
         </div>
       </div>
-
-      {/* Mount Co-Pilot on /map too so "Add activity here" opens it immediately! */}
-      <ChatAssistant onChanged={refresh} />
     </div>
   );
 }

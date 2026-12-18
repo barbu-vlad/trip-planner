@@ -5,6 +5,14 @@ import { api } from "./api";
 import { useTrip } from "./trip";
 import type { Accommodation, Activity, Flight, Transport } from "./types";
 
+const TRIP_DATA_EVENT = "trip-data-changed";
+
+/** Notify every mounted useTripData() hook for `slug` to re-fetch. */
+export function notifyTripDataChanged(slug: string | null | undefined) {
+  if (!slug || typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(TRIP_DATA_EVENT, { detail: { slug } }));
+}
+
 /** Loads all cost content (accommodations / flights / transports / activities)
  *  of the selected trip, each with its per-user assignments. */
 export function useTripData() {
@@ -41,6 +49,15 @@ export function useTripData() {
     setLoading(true);
     refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    const onChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ slug?: string }>).detail;
+      if (!detail?.slug || detail.slug === slug) void refresh();
+    };
+    window.addEventListener(TRIP_DATA_EVENT, onChanged);
+    return () => window.removeEventListener(TRIP_DATA_EVENT, onChanged);
+  }, [slug, refresh]);
 
   return { accommodations, flights, transports, activities, loading, error, refresh };
 }

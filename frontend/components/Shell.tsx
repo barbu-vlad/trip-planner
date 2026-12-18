@@ -16,6 +16,7 @@ import AssetImage from "./AssetImage";
 import { Icon, type IconName } from "./Icon";
 import ThemeToggle from "./ThemeToggle";
 import { ShareModal } from "./ShareModal";
+import { ChatAssistant } from "./ChatAssistant";
 import { motion } from "motion/react";
 
 export default function Shell({ children }: { children: React.ReactNode }) {
@@ -865,6 +866,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       <PasskeyModal state={passkeyState} />
       <InstallPrompt />
       <SharedPhotoAssign />
+      <ChatAssistant />
     </div>
   );
 }
