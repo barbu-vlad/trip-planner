@@ -25,7 +25,7 @@ export class AssistantController {
    * users don't have to find and attach a photo themselves.
    */
   @Get("suggest-image")
-  suggestImage(@Query("title") title: string) {
-    return this.assistant.suggestImage(title || "");
+  suggestImage(@Query("title") title: string, @Query("context") context?: string) {
+    return this.assistant.suggestImage(title || "", context);
   }
 }

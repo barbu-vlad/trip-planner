@@ -36,6 +36,10 @@ interface Msg {
   /** Names of PDF attachments shown on the user's bubble. */
   pdfNames?: string[];
   proposals?: Proposal[];
+  /** True when the model has more items to propose in a follow-up batch. */
+  hasMore?: boolean;
+  /** Trip slug this response was generated for (prevents cross-trip applies). */
+  tripSlug?: string;
   /** Per-proposal apply state, keyed by index. */
   applied?: ("idle" | "busy" | "done" | "error")[];
   /** System divider (e.g. "context cleared") — shown, never sent as history. */
@@ -183,14 +187,16 @@ interface PhotoSuggestion {
  *  (nulls cached too — a failed lookup isn't retried on every render). */
 const suggestionCache = new Map<string, PhotoSuggestion | null>();
 
-async function fetchPhotoSuggestion(title: string): Promise<PhotoSuggestion | null> {
-  const key = title.trim().toLowerCase();
-  if (!key) return null;
+async function fetchPhotoSuggestion(title: string, context?: string): Promise<PhotoSuggestion | null> {
+  const key = `${title.trim().toLowerCase()}|${(context || "").trim().toLowerCase()}`;
+  if (!title.trim()) return null;
   const cached = suggestionCache.get(key);
   if (cached !== undefined) return cached;
   try {
+    const qs = new URLSearchParams({ title });
+    if (context?.trim()) qs.set("context", context.trim());
     const res = await api.get<{ image_url: string | null; source_url: string | null }>(
-      `/assistant/suggest-image?title=${encodeURIComponent(title)}`
+      `/assistant/suggest-image?${qs.toString()}`
     );
     const value = res.image_url ? { url: res.image_url, source: res.source_url } : null;
     suggestionCache.set(key, value);
@@ -249,17 +255,19 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         const title = displayValue(p.fields.name || p.fields.title);
         if (!title) return;
         if (key in suggestions) return;
-        if (suggestionCache.has(title.trim().toLowerCase())) {
-          const cached = suggestionCache.get(title.trim().toLowerCase()) ?? null;
+        const ctx = displayValue(p.fields.location) || trip?.title || "";
+        const cacheKey = `${title.trim().toLowerCase()}|${ctx.trim().toLowerCase()}`;
+        if (suggestionCache.has(cacheKey)) {
+          const cached = suggestionCache.get(cacheKey) ?? null;
           setSuggestions((prev) => ({ ...prev, [key]: cached }));
           return;
         }
-        void fetchPhotoSuggestion(title).then((s) =>
+        void fetchPhotoSuggestion(title, ctx).then((s) =>
           setSuggestions((prev) => ({ ...prev, [key]: s }))
         );
       });
     }
-  }, [messages, suggestions]);
+  }, [messages, suggestions, trip?.title]);
 
   /** Upload a photo picked/dropped for one proposal card. */
   const addProposalPhoto = useCallback(async (key: string, file: File) => {
@@ -369,56 +377,73 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     if (nextPdfs.length) setPdfs((prev) => [...prev, ...nextPdfs].slice(0, 2));
   }, []);
 
-  const send = useCallback(async () => {
-    const message = input.trim();
-    if ((!message && !images.length && !pdfs.length) || busy || !slug) return;
-    const attached = images;
-    const attachedPdfs = pdfs.map((p) => p.dataUrl);
-    const pdfNames = pdfs.map((p) => p.name);
-    setInput("");
-    setImages([]);
-    setPdfs([]);
-    setError(null);
-    setMessages((m) => [
-      ...m,
-      { role: "user", text: message, images: attached, pdfNames: pdfNames.length ? pdfNames : undefined },
-    ]);
-    setBusy(true);
-    try {
-      // Send the conversation since the last context reset (text only) so
-      // follow-ups keep context; system dividers and pre-apply turns don't.
-      const history = messages
-        .slice(historyStart)
-        .filter((m) => m.text.trim() && !m.note)
-        .slice(-16)
-        .map((m) => ({ role: m.role, text: m.text }));
-      const res = await api.create<{ reply: string; items: Proposal[] }>(
-        "/assistant/chat",
-        { tripSlug: slug, message, images: attached, pdfs: attachedPdfs, history }
-      );
+  const sendMessage = useCallback(
+    async (overrideText?: string) => {
+      const isOverride = typeof overrideText === "string";
+      const message = (isOverride ? overrideText : input).trim();
+      const attached = isOverride ? [] : images;
+      const attachedPdfs = isOverride ? [] : pdfs.map((p) => p.dataUrl);
+      const pdfNames = isOverride ? [] : pdfs.map((p) => p.name);
+      if ((!message && !attached.length && !attachedPdfs.length) || busy || !slug) return;
+      if (!isOverride) {
+        setInput("");
+        setImages([]);
+        setPdfs([]);
+      }
+      setError(null);
       setMessages((m) => [
         ...m,
         {
-          role: "assistant",
-          text: res.reply,
-          // Keep the attachments so applying a proposal can store the photo.
+          role: "user",
+          text: message,
           images: attached.length ? attached : undefined,
-          proposals: res.items?.length ? res.items : undefined,
-          applied: res.items?.length ? res.items.map(() => "idle") : undefined,
+          pdfNames: pdfNames.length ? pdfNames : undefined,
         },
       ]);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message.replace(/^API .*?: /, "") : "Assistant failed");
-    } finally {
-      setBusy(false);
-    }
-  }, [input, images, pdfs, busy, slug, messages, historyStart]);
+      setBusy(true);
+      try {
+        const history = messages
+          .slice(historyStart)
+          .filter((m) => m.text.trim() && !m.note)
+          .slice(-16)
+          .map((m) => ({ role: m.role, text: m.text }));
+        const res = await api.create<{ reply: string; items: Proposal[]; hasMore?: boolean }>(
+          "/assistant/chat",
+          { tripSlug: slug, message, images: attached, pdfs: attachedPdfs, history }
+        );
+        setMessages((m) => [
+          ...m,
+          {
+            role: "assistant",
+            text: res.reply,
+            images: attached.length ? attached : undefined,
+            proposals: res.items?.length ? res.items : undefined,
+            hasMore: Boolean(res.hasMore),
+            tripSlug: slug,
+            applied: res.items?.length ? res.items.map(() => "idle") : undefined,
+          },
+        ]);
+      } catch (e) {
+        setError(e instanceof ApiError ? e.message.replace(/^API .*?: /, "") : "Assistant failed");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [input, images, pdfs, busy, slug, messages, historyStart]
+  );
+
+  const send = useCallback(() => sendMessage(), [sendMessage]);
 
   const applyProposal = useCallback(
     async (msgIdx: number, pIdx: number) => {
       const msg = messages[msgIdx];
       const p = msg?.proposals?.[pIdx];
       if (!p || !slug) return;
+      // Strict trip guard: never apply/delete a proposal generated for a different trip.
+      if (msg.tripSlug && msg.tripSlug !== slug) {
+        setError("This suggestion belongs to a different trip — ask again on the current trip.");
+        return;
+      }
       setMessages((m) =>
         m.map((mm, i) =>
           i === msgIdx && mm.applied
@@ -470,7 +495,16 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         // itinerary and highlight it (creates return the full inserted row).
         let focusId: number | undefined;
         if (p.action === "delete" && p.id) {
-          if (!window.confirm(`Delete ${p.label || `#${p.id}`}?`)) return;
+          if (!window.confirm(`Delete ${p.label || `#${p.id}`} from ${trip?.title || "this trip"}?`)) {
+            setMessages((m) =>
+              m.map((mm, i) =>
+                i === msgIdx && mm.applied
+                  ? { ...mm, applied: mm.applied.map((s, j) => (j === pIdx ? "idle" : s)) }
+                  : mm
+              )
+            );
+            return;
+          }
           await api.remove(path, p.id);
         } else if (p.action === "update" && p.id) {
           await api.update(path, p.id, payload);
@@ -480,16 +514,18 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
           focusId = created?.id;
         }
         if (focusId != null) setPending({ entity: p.entity, id: focusId });
-        // The trip just changed: cut the conversation context here so the
-        // next message starts fresh (existing items are re-read from the DB
-        // on every request anyway) and leave a visible divider.
-        setHistoryStart((s) => Math.max(s, messages.length));
+        // Keep history intact while a multi-batch sequence has more items
+        // pending, so "Continue next batch" remembers the original request.
+        if (!msg.hasMore) {
+          setHistoryStart((s) => Math.max(s, messages.length));
+        }
         setMessages((m) => {
           const marked = m.map((mm, i) =>
             i === msgIdx && mm.applied
               ? { ...mm, applied: mm.applied.map((s, j) => (j === pIdx ? "done" : s)) }
               : mm
           );
+          if (msg.hasMore) return marked;
           const last = marked[marked.length - 1];
           return last?.note
             ? marked
@@ -516,13 +552,14 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
     [messages, slug, trip, rates, onChanged, photoOverrides, suggestions]
   );
 
-  /** Apply every not-yet-added proposal of one message in order — the
-   *  "Add all" button for batch replies (pasted itineraries, long lists). */
+  /** Apply every not-yet-added non-delete proposal of one message in order.
+   *  Deletes are intentionally excluded from batch apply for safety. */
   const addAll = useCallback(
     async (msgIdx: number) => {
       const m = messages[msgIdx];
       if (!m?.proposals?.length) return;
       for (let i = 0; i < m.proposals.length; i++) {
+        if (m.proposals[i].action === "delete") continue;
         if (m.applied?.[i] === "done") continue;
         await applyProposal(msgIdx, i);
       }
@@ -698,19 +735,25 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                       </div>
                     </div>
                     {/* Batch replies (pasted itineraries/lists): one tap adds
-                        every suggestion; hidden once all are applied. */}
-                    {m.proposals && m.proposals.length > 1 && m.applied?.some((s) => s !== "done") && (
-                      <div className="ml-9.5 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => addAll(mi)}
-                          className="rounded-full px-4 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
-                          style={{ background: "linear-gradient(135deg, #134E4A, #0F766E)" }}
-                        >
-                          Add all {m.proposals.length}
-                        </button>
-                      </div>
-                    )}
+                        every non-delete suggestion; hidden once all are applied. */}
+                    {(() => {
+                      const batchable = (m.proposals ?? []).filter((p) => p.action !== "delete");
+                      const remaining = (m.proposals ?? []).some(
+                        (p, idx) => p.action !== "delete" && m.applied?.[idx] !== "done"
+                      );
+                      return batchable.length > 1 && remaining ? (
+                        <div className="ml-9.5 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => addAll(mi)}
+                            className="cursor-pointer rounded-full px-4 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
+                            style={{ background: "linear-gradient(135deg, #134E4A, #0F766E)" }}
+                          >
+                            Add all {batchable.length}
+                          </button>
+                        </div>
+                      ) : null;
+                    })()}
                     {m.proposals?.map((p, pi) => {
                       const state = m.applied?.[pi] ?? "idle";
                       const meta = ENTITY_META[p.entity];
@@ -793,13 +836,24 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                               </span>
                             )}
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: meta.tint }}>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: meta.tint }}>
                                 {meta.label}
                                 {p.action !== "create" && (
                                   <span className="rounded-full border border-foreground/15 px-1.5 text-[9px] normal-case text-muted">
                                     {p.action} #{p.id}
                                   </span>
                                 )}
+                                {p.entity !== "flights" &&
+                                  p.action !== "delete" &&
+                                  typeof p.fields.lat === "number" &&
+                                  typeof p.fields.lng === "number" && (
+                                    <span
+                                      title={`${p.fields.lat}, ${p.fields.lng}`}
+                                      className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[9px] font-semibold normal-case text-emerald-700 dark:text-emerald-400"
+                                    >
+                                      <Icon name="pin" className="text-[8px]" /> GPS
+                                    </span>
+                                  )}
                               </div>
                               <div className="truncate text-sm font-semibold">{title}</div>
                             </div>
@@ -853,7 +907,12 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                             )}
                             {state === "done" ? (
                               <span className="flex items-center gap-1 text-xs font-medium text-emerald-600">
-                                <Icon name="check" /> Added to trip
+                                <Icon name="check" />{" "}
+                                {p.action === "delete"
+                                  ? "Deleted"
+                                  : p.action === "update"
+                                    ? "Updated"
+                                    : "Added to trip"}
                               </span>
                             ) : state === "error" ? (
                               <span className="text-xs font-medium text-red-500">Couldn&apos;t save — try again</span>
@@ -881,6 +940,22 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                         </div>
                       );
                     })}
+                    {m.hasMore && mi === messages.length - 1 && !busy && (
+                      <div className="ml-9.5 flex justify-end pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void sendMessage(
+                              "Continue with the next batch of items from my previous request (skip anything already proposed)."
+                            )
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-4 py-1.5 text-xs font-semibold text-accent transition hover:bg-accent/15"
+                        >
+                          <span>Continue next batch</span>
+                          <Icon name="arrowRight" className="text-[10px]" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

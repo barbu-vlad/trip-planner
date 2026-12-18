@@ -25,6 +25,9 @@ export interface Proposal {
 export interface ChatResult {
   reply: string;
   items: Proposal[];
+  /** True when the user's request had more entries than one batch; the UI
+   *  shows a one-tap "Continue next batch" button. */
+  hasMore?: boolean;
   trip: { slug: string; title: string; currency: string; start_date: string | null; end_date: string | null } | null;
 }
 
@@ -58,9 +61,10 @@ const FETCH_UA =
 const MAX_LINKS = 3;
 const MAX_IMAGES = 4;
 const MAX_PDFS = 2;
-/** Cap on proposals per reply — batch pastes (whole itineraries from another
- *  AI) can be long; the rest is proposed in a follow-up turn. */
-const MAX_PROPOSALS = 30;
+/** Cap on proposals per reply — kept small (8) so every batch fits reliably
+ *  inside max_tokens with full descriptions, images & GPS enrichment. Larger
+ *  requests continue cleanly in follow-up batches via "hasMore": true. */
+const MAX_PROPOSALS = 8;
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
 const SYSTEM_PROMPT = `You are the booking assistant inside a trip-planner app. The user pastes links (Booking.com, airlines, activity sites), screenshots, PDF booking confirmations or plain text, and you extract structured bookings.
@@ -91,24 +95,30 @@ Rules:
 - Wikipedia links: their digest carries the article description and often a photo URL. Use the description for description/details (rewrite it briefly) and the photo for image_url when it fits; keep the link as source_url. You CAN read Wikipedia links — never tell the user you cannot access them.
 - Uploaded photos: when the user attaches a screenshot/photo and asks for it to become the picture of an item — a new booking OR an existing one (e.g. "add this photo to The Chalet #6") — propose a "create" (for a new item) or an "update" with that item's id and an empty fields object (a "label" naming the item is enough). The app uploads the photo and attaches it to the item automatically when the user confirms; never refuse this request.
 - Attached PDFs are booking confirmations (flights, hotels, rentals, events): read every page and extract ALL bookings they contain, including booking references, PNRs, seat numbers (put them in notes) and prices.
-- Batch lists: the user may paste a whole plan produced elsewhere — another AI's itinerary, a markdown/numbered/bulleted list, a table, or loose notes with many activities. Turn EACH distinct entry into its own proposal (one item per entry, never merge several into one) and route it by the rules above (sights/food/tours → activities, transfers/rentals → transports…). For each entry: use the given title, write description/details from your own knowledge (same rules as above), pick the category, and set activity_date only when the entry (or the trip context) clearly places it on a day — spread undated entries across the trip dates sensibly or leave the date empty rather than inventing one. Skip entries that duplicate existing items (check the trip data ids). Propose at most ${MAX_PROPOSALS} items per reply; if the list is longer, propose the first batch and say in "reply" how many are left and that you can continue on request.
-- Descriptions and other free text: you MAY write description/details/notes yourself from your own knowledge of the place/attraction and from any digest in the message (Wikipedia, Google Maps) — a short, factual paragraph about what the activity/stay/transport is, why it's worth it, practical tips (best season, duration, dress code, what's included), written in the user's language. This applies to plain-text requests and map-pin additions too ("add a wine tasting in Barolo" → you fill the description). Never fabricate facts beyond well-established knowledge: if you are unsure about specifics (opening hours, current prices, exact addresses), leave them out or mark them as "verify on site". Hard limits: never invent prices, dates, booking references, coordinates, links or image URLs — those must come from the user, the digests or the trip data.
+- Batch lists: the user may paste a whole plan produced elsewhere — another AI's itinerary, a markdown/numbered/bulleted list, a table, or loose notes with many activities. Turn EACH distinct entry into its own proposal (one item per entry, never merge several into one) and route it by the rules above (sights/food/tours → activities, transfers/rentals → transports…). Keep descriptions concise (1–2 sentences) so the JSON stays compact. For each entry: use the given title, write description/details from your own knowledge (same rules as above), pick the category, and set activity_date only when the entry (or the trip context) clearly places it on a day — spread undated entries across the trip dates sensibly or leave the date empty rather than inventing one. Skip entries that duplicate existing items (check the trip data ids). Propose AT MOST ${MAX_PROPOSALS} items per reply; if more items remain, set "hasMore": true in your JSON and say in "reply" how many are left and that they can click Continue for the next batch.
+- Descriptions and other free text: you MAY write description/details/notes yourself from your own knowledge of the place/attraction and from any digest in the message (Wikipedia, Google Maps) — a short, factual 1–2 sentence summary about what the activity/stay/transport is and why it's worth it, written in the user's language. This applies to plain-text requests and map-pin additions too ("add a wine tasting in Barolo" → you fill the description). Never fabricate facts beyond well-established knowledge: if you are unsure about specifics (opening hours, current prices, exact addresses), leave them out or mark them as "verify on site". Always include a clear "location" or "address" (city/region/place) on stays, activities and transports when known — the server uses it to look up exact GPS coordinates and photos automatically. Hard limits: never invent prices, dates, booking references, coordinates, links or image URLs — those must come from the user, the digests or the trip data.
 - plan_status: never set it — new items are drafts by default and the user confirms them (manually or by recording who paid). Don't mention or ask about it.
 - Prices: put the price as shown in cost_original with its ISO code in cost_currency (e.g. EUR, GBP, RON). Never invent exchange rates; do not set cost_ron yourself.
-- "action" is "create" for new items, "update" with the numeric "id" for changes to an existing item (ids come from the trip data below), "delete" with an existing "id" only when the user clearly asks to remove something.
+- "action" is "create" for new items, "update" with the numeric "id" for changes to an existing item (ids MUST come from the current trip's Existing items list below), "delete" with an existing "id" ONLY when the user explicitly asks to remove a SINGLE specific item from the current trip.
+- Delete safety: NEVER propose more than ONE "delete" action per reply, and NEVER propose deleting items from another trip. If the user asks to delete multiple items or clear a trip, return an empty items array and tell them in "reply" to use the Select (batch remove) tool on the Costs page instead.
 - Never propose destructive actions speculatively.
 - If a price includes taxes/fees unknown to you, still record the total the user would pay.
 - Respond ONLY with a single JSON object, no markdown fences, exactly:
-  {"reply": "<short friendly message to the user, may be in the user's language>", "items": [{"entity": "...", "action": "create|update|delete", "id": 0, "label": "<short title shown on the confirmation card>", "fields": {...}}]}
+  {"reply": "<short friendly message to the user, may be in the user's language>", "hasMore": false, "items": [{"entity": "...", "action": "create|update|delete", "id": 0, "label": "<short title shown on the confirmation card>", "fields": {...}}]}
 - If there is nothing to book, return an empty items array and just answer the question in "reply".`;
 
 @Injectable()
 export class AssistantService {
   private readonly logger = new Logger("assistant");
-  /** Title → suggested photo (nulls cached too, so misses aren't retried). */
+  /** Title → suggested photo + optional coordinates (nulls cached too). */
   private readonly photoCache = new Map<
     string,
-    { image_url: string | null; source_url: string | null }
+    { image_url: string | null; source_url: string | null; lat?: number | null; lng?: number | null }
+  >();
+  /** Place query → Nominatim coordinates (nulls cached too). */
+  private readonly geoCache = new Map<
+    string,
+    { lat: number; lng: number } | null
   >();
 
   constructor(
@@ -118,64 +128,197 @@ export class AssistantService {
   ) {}
 
   /**
-   * GET /api/assistant/suggest-image — suggest a real photo for a named
-   * place (proposal cards without an image). Tries the exact Wikipedia
-   * article first, then the best search hit with a page image. Returns nulls
-   * when nothing suitable exists — the UI then just offers manual upload.
-   * The photo comes from a verified Wikimedia page, so it is never an
-   * invented URL.
+   * GET /api/assistant/suggest-image — suggest a real photo (and coordinates
+   * when Wikipedia carries them) for a named place. Tries the exact Wikipedia
+   * article first, then the top 5 search hits (optionally scoped by `context`
+   * such as the trip title or city) and picks the first non-SVG image.
    */
   async suggestImage(
-    title: string
-  ): Promise<{ image_url: string | null; source_url: string | null }> {
+    title: string,
+    context?: string
+  ): Promise<{ image_url: string | null; source_url: string | null; lat?: number | null; lng?: number | null }> {
     const clean = String(title || "").trim().slice(0, 120);
-    if (!clean) return { image_url: null, source_url: null };
-    const cacheKey = clean.toLowerCase();
+    const ctx = String(context || "").trim().slice(0, 80);
+    if (!clean) return { image_url: null, source_url: null, lat: null, lng: null };
+    const cacheKey = `${clean.toLowerCase()}|${ctx.toLowerCase()}`;
     const cached = this.photoCache.get(cacheKey);
     if (cached) return cached;
 
-    let result: { image_url: string | null; source_url: string | null } = {
+    let result: { image_url: string | null; source_url: string | null; lat: number | null; lng: number | null } = {
       image_url: null,
       source_url: null,
+      lat: null,
+      lng: null,
     };
     const wikiUrl = (t: string) =>
       `https://en.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, "_"))}`;
 
     // 1) Exact article (fast path — most attraction names resolve directly).
-    const { photo } = await this.wikiSummary("en", clean);
-    if (photo) result = { image_url: photo, source_url: wikiUrl(clean) };
+    const exact = await this.wikiSummary("en", clean);
+    if (exact.photo || (exact.lat != null && exact.lng != null)) {
+      result = {
+        image_url: exact.photo || null,
+        source_url: exact.photo ? wikiUrl(clean) : null,
+        lat: exact.lat,
+        lng: exact.lng,
+      };
+    }
 
-    // 2) No article → best search hit that carries a page image.
+    // 2) Missing photo or coordinates → search top 5 hits (context-aware first, then title alone).
     if (!result.image_url) {
-      try {
-        const r = await fetch(
-          `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*` +
-            `&generator=search&gsrsearch=${encodeURIComponent(clean)}&gsrlimit=1` +
-            `&prop=pageimages&piprop=original|thumbnail&pithumbsize=1280`,
-          { signal: AbortSignal.timeout(6000), headers: { "User-Agent": FETCH_UA } }
-        );
-        if (r.ok) {
+      const queries = ctx && !clean.toLowerCase().includes(ctx.toLowerCase())
+        ? [`${clean} ${ctx}`, clean]
+        : [clean];
+      for (const q of queries) {
+        try {
+          const r = await fetch(
+            `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*` +
+              `&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=5` +
+              `&prop=pageimages|coordinates&piprop=original|thumbnail&pithumbsize=1280`,
+            { signal: AbortSignal.timeout(6000), headers: { "User-Agent": FETCH_UA } }
+          );
+          if (!r.ok) continue;
           const j: any = await r.json();
-          const pages: any[] = Object.values(j?.query?.pages ?? {});
-          const img = pages[0]?.pageimages;
-          const src = [img?.original, img?.thumbnail]
-            .map((s: unknown) => String(s || ""))
-            // SVG logos/maps are useless as photos; cap huge originals.
-            .filter((s: string) => s && !/\.svg(\.|$|\/)/i.test(s.split("?")[0]))
-            .map((s: string) => s.replace(/\/\d{3,4}px-/, "/1280px-"))[0];
-          if (src) {
-            const t = pages[0]?.title ? String(pages[0].title) : clean;
-            result = { image_url: src, source_url: wikiUrl(t) };
+          const pages: any[] = Object.values(j?.query?.pages ?? {}).sort(
+            (a: any, b: any) => (a.index ?? 99) - (b.index ?? 99)
+          );
+          for (const pg of pages) {
+            const src = [pg?.original?.source, pg?.thumbnail?.source]
+              .map((s: unknown) => String(s || ""))
+              .filter((s: string) => s && !/\.svg(\.|$|\/)/i.test(s.split("?")[0]))
+              .map((s: string) => s.replace(/\/\d{3,4}px-/, "/1280px-"))[0];
+            const coord = Array.isArray(pg?.coordinates) ? pg.coordinates[0] : null;
+            const lat = typeof coord?.lat === "number" ? coord.lat : null;
+            const lng = typeof coord?.lon === "number" ? coord.lon : null;
+            if (src) {
+              const t = pg?.title ? String(pg.title) : clean;
+              result = {
+                image_url: src,
+                source_url: wikiUrl(t),
+                lat: result.lat ?? lat,
+                lng: result.lng ?? lng,
+              };
+              break;
+            }
+            if (result.lat == null && lat != null && lng != null) {
+              result.lat = lat;
+              result.lng = lng;
+            }
           }
+          if (result.image_url) break;
+        } catch {
+          /* try next query */
         }
-      } catch {
-        /* no suggestion available */
       }
     }
 
-    if (this.photoCache.size > 200) this.photoCache.clear();
+    if (this.photoCache.size > 300) this.photoCache.clear();
     this.photoCache.set(cacheKey, result);
     return result;
+  }
+
+  /**
+   * Geocode a place/address via OpenStreetMap Nominatim (keyless, cached).
+   * Returns null on miss or network failure.
+   */
+  private async geocodePlace(query: string): Promise<{ lat: number; lng: number } | null> {
+    const clean = query.trim().slice(0, 200);
+    if (!clean) return null;
+    const key = clean.toLowerCase();
+    if (this.geoCache.has(key)) return this.geoCache.get(key) ?? null;
+
+    let coords: { lat: number; lng: number } | null = null;
+    try {
+      const r = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(clean)}`,
+        {
+          signal: AbortSignal.timeout(4500),
+          headers: {
+            "User-Agent": "TripPlannerAssistant/1.0 (https://github.com/barbu-vlad/trip-planner)",
+            "Accept-Language": "en",
+          },
+        }
+      );
+      if (r.ok) {
+        const arr = (await r.json()) as any[];
+        const first = Array.isArray(arr) ? arr[0] : null;
+        const lat = Number(first?.lat);
+        const lng = Number(first?.lon);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          coords = {
+            lat: Math.round(lat * 1_000_000) / 1_000_000,
+            lng: Math.round(lng * 1_000_000) / 1_000_000,
+          };
+        }
+      }
+    } catch {
+      /* best-effort only */
+    }
+
+    if (this.geoCache.size > 400) this.geoCache.clear();
+    this.geoCache.set(key, coords);
+    return coords;
+  }
+
+  /**
+   * Enrich newly created stays, activities and transports with verified
+   * Wikipedia photos and accurate GPS coordinates (Wikipedia first, then
+   * Nominatim fallback) in parallel so proposals arrive ready for the map.
+   */
+  private async enrichProposals(
+    items: Proposal[],
+    trip: ChatResult["trip"]
+  ): Promise<void> {
+    const region = trip?.title || "";
+    await Promise.all(
+      items.map(async (p) => {
+        if (p.action !== "create" || p.entity === "flights") return;
+        const name = String(p.fields.name || p.fields.title || p.label || "").trim();
+        const location = String(p.fields.location || "").trim();
+        const address = String(p.fields.address || "").trim();
+        const hasPhoto = Boolean(p.fields.image_url);
+        const hasCoords =
+          typeof p.fields.lat === "number" && typeof p.fields.lng === "number";
+        if (hasPhoto && hasCoords) return;
+
+        // 1) Wikipedia lookup (photo + optional coordinates in one call).
+        if (name && (!hasPhoto || !hasCoords)) {
+          const sug = await this.suggestImage(name, location || region);
+          if (!p.fields.image_url && sug.image_url) {
+            p.fields.image_url = sug.image_url;
+            if (!p.fields.source_url && sug.source_url && p.entity !== "accommodations") {
+              p.fields.source_url = sug.source_url;
+            }
+          }
+          if (
+            (p.fields.lat == null || p.fields.lng == null) &&
+            sug.lat != null &&
+            sug.lng != null
+          ) {
+            p.fields.lat = Math.round(sug.lat * 1_000_000) / 1_000_000;
+            p.fields.lng = Math.round(sug.lng * 1_000_000) / 1_000_000;
+          }
+        }
+
+        // 2) Nominatim geocoding fallback if GPS coordinates are still missing.
+        if (p.fields.lat == null || p.fields.lng == null) {
+          const queries = [
+            address,
+            [name, location, region].filter(Boolean).join(", "),
+            [name, region].filter(Boolean).join(", "),
+            [location, region].filter(Boolean).join(", "),
+          ].filter((q, idx, arr) => q && arr.indexOf(q) === idx);
+          for (const q of queries.slice(0, 2)) {
+            const geo = await this.geocodePlace(q);
+            if (geo) {
+              p.fields.lat = geo.lat;
+              p.fields.lng = geo.lng;
+              break;
+            }
+          }
+        }
+      })
+    );
   }
 
   /**
@@ -207,9 +350,11 @@ export class AssistantService {
         "Assistant is not configured — set ANTHROPIC_API_KEY in the environment"
       );
 
-    // Trip context (access-checked) so the model can anchor dates/currency.
+    // Trip context (access-checked) so the model can anchor dates/currency,
+    // plus the complete set of valid entity:id keys for strict trip scoping.
     let trip: ChatResult["trip"] = null;
     let tripContext = "";
+    const validTripIds = new Set<string>();
     if (body?.tripSlug) {
       const { rows } = await this.db.query("SELECT * FROM trips WHERE slug = $1", [
         String(body.tripSlug),
@@ -228,7 +373,11 @@ export class AssistantService {
         start_date: t.start_date ?? null,
         end_date: t.end_date ?? null,
       };
-      const existing = await this.existingItems(t.id);
+      const [existing, allIds] = await Promise.all([
+        this.existingItems(t.id),
+        this.existingItemIds(t.id),
+      ]);
+      for (const k of allIds) validTripIds.add(k);
       tripContext =
         `\nTrip context: "${t.title}" (slug ${t.slug}), currency ${trip.currency}, ` +
         `dates ${trip.start_date ?? "?"} → ${trip.end_date ?? "?"}.\n` +
@@ -273,8 +422,12 @@ export class AssistantService {
     const messages = this.buildHistory(body?.history);
     messages.push({ role: "user", content });
 
-    const model = await this.callAnthropic(messages);
-    return this.parseModelJson(model, trip);
+    const { text: modelText, truncated } = await this.callAnthropic(messages);
+    const result = this.parseModelJson(modelText, trip, validTripIds, truncated);
+    if (result.items.length) {
+      await this.enrichProposals(result.items, trip);
+    }
+    return result;
   }
 
   /**
@@ -297,6 +450,20 @@ export class AssistantService {
     // The API requires a user turn first — drop any leading assistant turns.
     while (messages.length && messages[0].role !== "user") messages.shift();
     return messages;
+  }
+
+  /** Complete set of "entity:id" belonging to this trip (for strict scoping). */
+  private async existingItemIds(tripId: number): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (const entity of ENTITY_NAMES) {
+      const cfg = ENTITIES[entity];
+      const { rows } = await this.db.query(
+        `SELECT id FROM ${cfg.table} WHERE trip_id = $1`,
+        [tripId]
+      );
+      for (const r of rows) ids.add(`${entity}:${r.id}`);
+    }
+    return ids;
   }
 
   /** Compact digest of an existing item list for the system context. */
@@ -397,12 +564,12 @@ export class AssistantService {
 
   /**
    * Wikipedia page summary (keyless REST API) → lead-paragraph description +
-   * a usable photo URL. Both empty when the page doesn't exist or fails.
+   * a usable photo URL + coordinates when present.
    */
   private async wikiSummary(
     lang: string,
     title: string
-  ): Promise<{ photo: string; desc: string }> {
+  ): Promise<{ photo: string; desc: string; lat: number | null; lng: number | null }> {
     try {
       const r = await fetch(
         `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
@@ -410,7 +577,7 @@ export class AssistantService {
         )}`,
         { signal: AbortSignal.timeout(6000), headers: { "User-Agent": FETCH_UA } }
       );
-      if (!r.ok) return { photo: "", desc: "" };
+      if (!r.ok) return { photo: "", desc: "", lat: null, lng: null };
       const j: any = await r.json();
       const photo =
         [j?.originalimage?.source, j?.thumbnail?.source]
@@ -421,9 +588,11 @@ export class AssistantService {
           // a 20MB hero photo doesn't end up as the item image.
           .map((s) => s.replace(/\/\d{3,4}px-/, "/1280px-"))[0] || "";
       const desc = String(j?.extract || "").replace(/\s+/g, " ").slice(0, 1200);
-      return { photo, desc };
+      const lat = typeof j?.coordinates?.lat === "number" ? j.coordinates.lat : null;
+      const lng = typeof j?.coordinates?.lon === "number" ? j.coordinates.lon : null;
+      return { photo, desc, lat, lng };
     } catch {
-      return { photo: "", desc: "" };
+      return { photo: "", desc: "", lat: null, lng: null };
     }
   }
 
@@ -532,8 +701,8 @@ export class AssistantService {
     };
   }
 
-  /** One Messages API call over the full conversation; returns the assistant text. */
-  private async callAnthropic(messages: any[]): Promise<string> {
+  /** One Messages API call over the full conversation; returns text + truncation flag. */
+  private async callAnthropic(messages: any[]): Promise<{ text: string; truncated: boolean }> {
     const res = await fetch(ANTHROPIC_URL, {
       method: "POST",
       signal: AbortSignal.timeout(60_000),
@@ -544,9 +713,6 @@ export class AssistantService {
       },
       body: JSON.stringify({
         model: this.config.anthropicModel,
-        // 4096 is the minimum the API requires when PDF document blocks are
-        // present; 8192 leaves room for batch replies (up to MAX_PROPOSALS
-        // items with descriptions).
         max_tokens: 8192,
         system: SYSTEM_PROMPT,
         messages,
@@ -567,15 +733,80 @@ export class AssistantService {
       .map((b: any) => b.text)
       .join("");
     if (!text) throw new BadGatewayException("Empty model response");
-    return text;
+    return { text, truncated: data.stop_reason === "max_tokens" };
   }
 
-  /** Parse + validate the model's JSON against the entity whitelist. */
-  private parseModelJson(raw: string, trip: ChatResult["trip"]): ChatResult {
+  /**
+   * Recover complete item objects from a truncated JSON response so large
+   * prompts still produce actionable proposal cards instead of raw text.
+   */
+  private recoverTruncatedJson(cleaned: string): { reply?: string; items: any[]; hasMore: boolean } | null {
+    const itemsKey = cleaned.indexOf('"items"');
+    if (itemsKey < 0) return null;
+    const arrStart = cleaned.indexOf("[", itemsKey);
+    if (arrStart < 0) return null;
+
+    // Extract reply if present before items.
+    let reply: string | undefined;
+    const replyMatch = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(cleaned);
+    if (replyMatch) {
+      try {
+        reply = JSON.parse(`"${replyMatch[1]}"`);
+      } catch {
+        reply = replyMatch[1];
+      }
+    }
+
+    // Walk balanced top-level `{ ... }` objects inside the items array.
+    const items: any[] = [];
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    let objStart = -1;
+    for (let i = arrStart + 1; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+        continue;
+      }
+      if (ch === "{") {
+        if (depth === 0) objStart = i;
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0 && objStart >= 0) {
+          try {
+            items.push(JSON.parse(cleaned.slice(objStart, i + 1)));
+          } catch {
+            /* skip malformed fragment */
+          }
+          objStart = -1;
+        }
+      } else if (ch === "]" && depth === 0) {
+        break;
+      }
+    }
+    return items.length ? { reply, items, hasMore: true } : null;
+  }
+
+  /** Parse + validate the model's JSON against the entity whitelist & safety rules. */
+  private parseModelJson(
+    raw: string,
+    trip: ChatResult["trip"],
+    validTripIds: Set<string>,
+    truncated = false
+  ): ChatResult {
     const cleaned = raw.replace(/```(?:json)?/g, "").trim();
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
     let parsed: any = null;
+    let recovered = false;
     if (start >= 0 && end > start) {
       try {
         parsed = JSON.parse(cleaned.slice(start, end + 1));
@@ -583,10 +814,15 @@ export class AssistantService {
         parsed = null;
       }
     }
+    if (!parsed || typeof parsed !== "object") {
+      parsed = this.recoverTruncatedJson(cleaned);
+      recovered = !!parsed;
+    }
     if (!parsed || typeof parsed !== "object")
       return { reply: cleaned.slice(0, 2000), items: [], trip };
 
     const items: Proposal[] = [];
+    let blockedCrossTrip = false;
     if (Array.isArray(parsed.items)) {
       for (const it of parsed.items.slice(0, MAX_PROPOSALS)) {
         if (!it || !ENTITY_NAMES.includes(it.entity)) continue;
@@ -608,7 +844,14 @@ export class AssistantService {
           }
         }
         const id = Number.isInteger(it.id) && it.id > 0 ? it.id : undefined;
-        if (action !== "create" && !id) continue;
+        if (action !== "create") {
+          if (!id) continue;
+          // Strict trip scoping: updates/deletes must belong to the current trip.
+          if (!trip || !validTripIds.has(`${it.entity}:${id}`)) {
+            blockedCrossTrip = true;
+            continue;
+          }
+        }
         if (action === "create" && !Object.keys(fields).length) continue;
         items.push({
           entity: it.entity,
@@ -619,12 +862,41 @@ export class AssistantService {
         });
       }
     }
-    const reply =
+
+    // Safety guard: never allow batch deletes from the assistant (> 1 delete).
+    const deleteCount = items.filter((i) => i.action === "delete").length;
+    let batchDeleteBlocked = false;
+    const safeItems =
+      deleteCount > 1
+        ? ((batchDeleteBlocked = true), items.filter((i) => i.action !== "delete"))
+        : items;
+
+    const hasMore = Boolean(
+      parsed.hasMore ||
+        truncated ||
+        recovered ||
+        (Array.isArray(parsed.items) && parsed.items.length > MAX_PROPOSALS)
+    );
+
+    let reply =
       typeof parsed.reply === "string" && parsed.reply.trim()
         ? parsed.reply.trim().slice(0, 2000)
-        : items.length
-          ? `Found ${items.length} item${items.length === 1 ? "" : "s"} — review below.`
+        : safeItems.length
+          ? `Prepared ${safeItems.length} item${safeItems.length === 1 ? "" : "s"} — review below.`
           : "I didn't find anything to add. Paste a link or upload an image?";
-    return { reply, items, trip };
+
+    if (batchDeleteBlocked) {
+      reply +=
+        "\n\nFor safety, batch deletes are disabled in the assistant. To remove multiple entries at once, use the Select tool on the Costs page.";
+    }
+    if (blockedCrossTrip) {
+      reply +=
+        "\n\nSkipped items that don't belong to the currently viewed trip.";
+    }
+    if ((truncated || recovered) && safeItems.length > 0 && !/continue|next batch/i.test(reply)) {
+      reply += ` Showing the first ${safeItems.length} items — click "Continue next batch" to load more.`;
+    }
+
+    return { reply, items: safeItems, ...(hasMore ? { hasMore: true } : {}), trip };
   }
 }
