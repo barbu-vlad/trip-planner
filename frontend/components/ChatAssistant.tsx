@@ -10,6 +10,7 @@ import { parseFlightRefs } from "@/lib/flightArc";
 import { setPendingFocus } from "@/lib/focusBus";
 import { useRates, convert } from "@/lib/rates";
 import { notifyTripDataChanged } from "@/lib/useTripData";
+import { extractPdfImages } from "@/lib/pdfImages";
 import { Icon, type IconName } from "@/components/Icon";
 
 /**
@@ -36,6 +37,9 @@ interface Msg {
   images?: string[];
   /** Names of PDF attachments shown on the user's bubble. */
   pdfNames?: string[];
+  /** Photos extracted client-side from attached PDFs — available in the
+   *  inline photo picker on every proposal card of this message. */
+  pdfImages?: string[];
   proposals?: Proposal[];
   /** True when the model has more items to propose in a follow-up batch. */
   hasMore?: boolean;
@@ -219,9 +223,19 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [images, setImages] = useState<string[]>([]);
-  const [pdfs, setPdfs] = useState<{ name: string; dataUrl: string }[]>([]);
+  const [pdfs, setPdfs] = useState<{ name: string; dataUrl: string; extractedImages: string[] }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Proposal card currently open in inline quick-edit mode ("msgIdx:propIdx"). */
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  /** Proposal card currently showing the inline photo picker ("msgIdx:propIdx"). */
+  const [photoPickerKey, setPhotoPickerKey] = useState<string | null>(null);
+  const [photoQuery, setPhotoQuery] = useState("");
+  const [photoResults, setPhotoResults] = useState<
+    { url: string; thumb: string; title: string; source: string }[]
+  >([]);
+  const [photoSearching, setPhotoSearching] = useState(false);
+  const [uploadingPdfPhoto, setUploadingPdfPhoto] = useState<string | null>(null);
   /**
    * Index into `messages` where the sent conversation history starts. After a
    * proposal is applied (the trip changed) it jumps to the end, so the model
@@ -341,7 +355,12 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
       if (seed.images?.length)
         setImages((prev) => [...prev, ...seed.images!].slice(0, 4));
       if (seed.pdfs?.length)
-        setPdfs((prev) => [...prev, ...seed.pdfs!].slice(0, 2));
+        setPdfs((prev) =>
+          [
+            ...prev,
+            ...seed.pdfs!.map((p) => ({ ...p, extractedImages: [] as string[] })),
+          ].slice(0, 4)
+        );
       // Focus once the panel has rendered.
       window.setTimeout(() => taRef.current?.focus(), 80);
     });
@@ -366,24 +385,127 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
       setOpen(true);
       setInput(seed.text);
       if (seed.images?.length) setImages(seed.images);
-      if (seed.pdfs?.length) setPdfs(seed.pdfs.slice(0, 2));
+      if (seed.pdfs?.length)
+        setPdfs(
+          seed.pdfs
+            .slice(0, 4)
+            .map((p) => ({ ...p, extractedImages: [] as string[] }))
+        );
     } catch {
       /* corrupt seed — ignore */
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** Search Wikimedia / Wikipedia for real photos in the inline picker. */
+  const runPhotoSearch = useCallback(
+    async (q: string, ctx?: string) => {
+      const clean = q.trim();
+      if (!clean) return;
+      setPhotoSearching(true);
+      try {
+        const qs = new URLSearchParams({ q: clean });
+        if (ctx?.trim()) qs.set("context", ctx.trim());
+        const res = await api.get<{ url: string; thumb: string; title: string; source: string }[]>(
+          `/assistant/search-images?${qs.toString()}`
+        );
+        setPhotoResults(Array.isArray(res) ? res : []);
+      } catch {
+        setPhotoResults([]);
+      } finally {
+        setPhotoSearching(false);
+      }
+    },
+    []
+  );
+
+  const openPhotoPicker = useCallback(
+    (key: string, defaultQuery: string, ctx?: string) => {
+      if (photoPickerKey === key) {
+        setPhotoPickerKey(null);
+        return;
+      }
+      setEditingKey(null);
+      setPhotoPickerKey(key);
+      setPhotoQuery(defaultQuery);
+      setPhotoResults([]);
+      if (defaultQuery.trim()) void runPhotoSearch(defaultQuery, ctx);
+    },
+    [photoPickerKey, runPhotoSearch]
+  );
+
+  const pickPdfPhoto = useCallback(async (key: string, dataUrl: string) => {
+    setUploadingPdfPhoto(dataUrl);
+    try {
+      const url = await uploadImage(dataUrl);
+      if (url) {
+        setPhotoOverrides((prev) => ({ ...prev, [key]: url }));
+        setPhotoPickerKey(null);
+      }
+    } finally {
+      setUploadingPdfPhoto(null);
+    }
+  }, []);
+
+  /** Mutate a single field on a proposal card during inline quick-edit. */
+  const updateProposalField = useCallback(
+    (msgIdx: number, propIdx: number, fieldKey: string, val: string) => {
+      setMessages((prev) =>
+        prev.map((m, mi) => {
+          if (mi !== msgIdx || !m.proposals) return m;
+          return {
+            ...m,
+            proposals: m.proposals.map((p, pi) => {
+              if (pi !== propIdx) return p;
+              const nextFields = { ...p.fields };
+              if (val === "") {
+                delete nextFields[fieldKey];
+              } else if (["cost_original", "cost_ron", "nights"].includes(fieldKey)) {
+                const n = Number(val);
+                nextFields[fieldKey] = Number.isFinite(n) ? n : val;
+              } else {
+                nextFields[fieldKey] = val;
+              }
+              return {
+                ...p,
+                ...(fieldKey === "name" || fieldKey === "title" ? { label: val || p.label } : {}),
+                fields: nextFields,
+              };
+            }),
+          };
+        })
+      );
+    },
+    []
+  );
+
+  /** Reset the current assistant chat cleanly. */
+  const resetChat = useCallback(() => {
+    setMessages([]);
+    setHistoryStart(0);
+    setPending(null);
+    setPhotoOverrides({});
+    setSuggestions({});
+    setEditingKey(null);
+    setPhotoPickerKey(null);
+    setError(null);
+  }, []);
+
   const addFiles = useCallback(async (files: FileList | File[]) => {
     const nextImages: string[] = [];
-    const nextPdfs: { name: string; dataUrl: string }[] = [];
-    for (const f of Array.from(files).slice(0, 4)) {
+    const nextPdfs: { name: string; dataUrl: string; extractedImages: string[] }[] = [];
+    for (const f of Array.from(files).slice(0, 6)) {
       try {
         if (f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")) {
           if (f.size > 8 * 1024 * 1024) {
             setError(`"${f.name}" is larger than 8 MB`);
             continue;
           }
-          nextPdfs.push({ name: f.name, dataUrl: await fileToPdfDataUrl(f) });
+          const [dataUrl, extractedImages] = await Promise.all([
+            fileToPdfDataUrl(f),
+            extractPdfImages(f, 12),
+          ]);
+          nextPdfs.push({ name: f.name, dataUrl, extractedImages });
         } else if (f.type.startsWith("image/")) {
           nextImages.push(await fileToDataUrl(f));
         }
@@ -391,8 +513,8 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         /* skip unreadable files */
       }
     }
-    if (nextImages.length) setImages((prev) => [...prev, ...nextImages].slice(0, 4));
-    if (nextPdfs.length) setPdfs((prev) => [...prev, ...nextPdfs].slice(0, 2));
+    if (nextImages.length) setImages((prev) => [...prev, ...nextImages].slice(0, 6));
+    if (nextPdfs.length) setPdfs((prev) => [...prev, ...nextPdfs].slice(0, 4));
   }, []);
 
   const sendMessage = useCallback(
@@ -402,6 +524,9 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
       const attached = isOverride ? [] : images;
       const attachedPdfs = isOverride ? [] : pdfs.map((p) => p.dataUrl);
       const pdfNames = isOverride ? [] : pdfs.map((p) => p.name);
+      const pdfImages = isOverride
+        ? []
+        : pdfs.flatMap((p) => p.extractedImages).slice(0, 16);
       if ((!message && !attached.length && !attachedPdfs.length) || busy || !slug) return;
       if (!isOverride) {
         setInput("");
@@ -416,6 +541,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
           text: message,
           images: attached.length ? attached : undefined,
           pdfNames: pdfNames.length ? pdfNames : undefined,
+          pdfImages: pdfImages.length ? pdfImages : undefined,
         },
       ]);
       setBusy(true);
@@ -435,6 +561,7 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
             role: "assistant",
             text: res.reply,
             images: attached.length ? attached : undefined,
+            pdfImages: pdfImages.length ? pdfImages : undefined,
             proposals: res.items?.length ? res.items : undefined,
             hasMore: Boolean(res.hasMore),
             tripSlug: slug,
@@ -493,20 +620,22 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
         }
         const path = `/trips/${slug}/${p.entity}`;
         const payload = toApiPayload(p, trip?.currency || "RON", rates?.rates);
-        // Fill a missing photo in priority order: a photo the user attached
-        // to this proposal card after the fact, then the Wikipedia suggestion,
-        // then the screenshot attached to the message that produced it.
-        if (p.action !== "delete" && IMAGE_ENTITIES.has(p.entity) && !payload.image_url) {
+        // Photo priority: explicit user override (picker / PDF / upload) ALWAYS
+        // wins, otherwise keep the enriched image_url, else fallback suggestion
+        // or screenshot attached to the message.
+        if (p.action !== "delete" && IMAGE_ENTITIES.has(p.entity)) {
           const oKey = `${msgIdx}:${pIdx}`;
           const override = photoOverrides[oKey];
           const sug = suggestions[oKey];
           if (override) {
             payload.image_url = override;
-          } else if (sug) {
-            payload.image_url = sug.url;
-          } else if (msg?.images?.length) {
-            const url = await uploadImage(msg.images[0]);
-            if (url) payload.image_url = url;
+          } else if (!payload.image_url) {
+            if (sug) {
+              payload.image_url = sug.url;
+            } else if (msg?.images?.length) {
+              const url = await uploadImage(msg.images[0]);
+              if (url) payload.image_url = url;
+            }
           }
         }
         // Remember the item so closing the assistant can navigate to the
@@ -663,11 +792,23 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                 {trip ? `${trip.title} · costs in ${currency}` : "Paste a link or a screenshot — I'll fill the forms"}
               </div>
             </div>
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={resetChat}
+                title="Start a new chat"
+                aria-label="Start a new chat"
+                className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium text-muted transition hover:bg-foreground/8 hover:text-foreground"
+              >
+                <Icon name="plus" className="text-[11px]" />
+                <span>New</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={closeAssistant}
               aria-label="Close assistant"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-foreground/8 hover:text-foreground"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition hover:bg-foreground/8 hover:text-foreground"
             >
               <Icon name="xmark" />
             </button>
@@ -691,28 +832,53 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                     <span className="text-[13px]">{s.text}</span>
                   </div>
                 ))}
-                {/* One-tap photo: opens the camera/gallery directly instead
-                    of making the user find the attach button first. */}
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => camRef.current?.click()}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-accent/30 bg-accent/8 px-3 py-2 text-[13px] font-semibold text-accent transition hover:bg-accent/15"
-                  >
-                    <Icon name="camera" /> I have a photo
-                  </button>
+                {/* Quick actions: one-tap imports & AI trip helpers */}
+                <div className="grid grid-cols-2 gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-foreground/15 bg-foreground/4 px-3 py-2 text-[13px] font-medium transition hover:bg-foreground/8"
+                    className="flex cursor-pointer items-center gap-2 rounded-xl border border-accent/30 bg-accent/8 px-3 py-2 text-left text-xs font-semibold text-accent transition hover:bg-accent/15"
                   >
-                    <Icon name="image" /> From gallery / file
+                    <Icon name="suitcase" className="shrink-0" />
+                    <span>Import PDF / tickets</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => camRef.current?.click()}
+                    className="flex cursor-pointer items-center gap-2 rounded-xl border border-foreground/15 bg-foreground/4 px-3 py-2 text-left text-xs font-medium transition hover:bg-foreground/8"
+                  >
+                    <Icon name="camera" className="shrink-0 text-accent" />
+                    <span>Snap / attach photo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void sendMessage(
+                        "Suggest 5 memorable activities with short descriptions and locations for our free time on this trip."
+                      )
+                    }
+                    className="flex cursor-pointer items-center gap-2 rounded-xl border border-foreground/15 bg-foreground/4 px-3 py-2 text-left text-xs font-medium transition hover:bg-foreground/8"
+                  >
+                    <Icon name="mountain" className="shrink-0 text-accent" />
+                    <span>Suggest activities</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void sendMessage(
+                        "Review our current trip itinerary for any scheduling conflicts, unbooked nights, or missing airport/city transfers."
+                      )
+                    }
+                    className="flex cursor-pointer items-center gap-2 rounded-xl border border-foreground/15 bg-foreground/4 px-3 py-2 text-left text-xs font-medium transition hover:bg-foreground/8"
+                  >
+                    <Icon name="calendar" className="shrink-0 text-accent" />
+                    <span>Check schedule</span>
                   </button>
                 </div>
                 <p className="text-xs text-muted">
-                  <strong>Photos:</strong> Google Maps and booking links rarely carry images, so paste or
-                  attach the picture itself (you can also share a direct public image link ending in
-                  .jpg/.png/.webp — those parse safely).
+                  <strong>PDFs &amp; Photos:</strong> Upload a PDF itinerary or brochure — I&apos;ll extract
+                  activities AND pull embedded photos so you can attach them in one tap, or browse
+                  Wikimedia photos right on each card.
                 </p>
                 <p className="text-xs text-muted">
                   Nothing is saved until you press <strong>Add</strong> on a suggestion.
@@ -799,8 +965,8 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                       const override = photoOverrides[oKey];
                       const sug = suggestions[oKey];
                       const attachedPhoto = m.images?.[0];
-                      const photoSrc = imgUrl || override || attachedPhoto || sug?.url || "";
-                      const isSuggested = !imgUrl && !override && !attachedPhoto && !!sug;
+                      const photoSrc = override || imgUrl || attachedPhoto || sug?.url || "";
+                      const isSuggested = !override && !imgUrl && !attachedPhoto && !!sug;
                       const hasPhoto = !!photoSrc;
                       const sugSettled = oKey in suggestions;
                       const canDropPhoto = p.action !== "delete" && IMAGE_ENTITIES.has(p.entity);
@@ -907,22 +1073,269 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                           )}
                           {canDropPhoto && !hasPhoto && sugSettled && (
                             <p className="px-3.5 pt-2 text-[10px] leading-snug text-muted/80">
-                              No photo yet — add one here (or drop a file onto
-                              the card), or later from the trip page.
+                              No photo yet — click <strong>Photos</strong> to search Wikimedia
+                              {m.pdfImages?.length ? ", pick from your PDF" : ""} or drop an image onto the card.
                             </p>
                           )}
-                          <div className="flex items-center justify-end gap-2 border-t border-foreground/8 px-3.5 py-2">
-                            {canDropPhoto && state !== "done" && (
+
+                          {/* Inline Quick-Edit drawer */}
+                          {editingKey === oKey && state !== "done" && p.action !== "delete" && (() => {
+                            const titleField = p.entity === "accommodations" ? "name" : "title";
+                            const dateField =
+                              p.entity === "accommodations"
+                                ? "check_in"
+                                : p.entity === "flights"
+                                  ? "flight_date"
+                                  : p.entity === "transports"
+                                    ? "transport_date"
+                                    : "activity_date";
+                            const timeField =
+                              p.entity === "accommodations"
+                                ? "check_in_time"
+                                : p.entity === "flights"
+                                  ? "dep_time"
+                                  : p.entity === "activities"
+                                    ? "activity_time"
+                                    : null;
+                            return (
+                              <div className="space-y-2 border-t border-foreground/10 bg-background/60 px-3.5 py-2.5 text-xs">
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                  {p.entity !== "flights" && (
+                                    <label className="flex flex-col gap-0.5 sm:col-span-2">
+                                      <span className="text-[10px] font-semibold text-muted">Title</span>
+                                      <input
+                                        type="text"
+                                        value={displayValue(p.fields[titleField])}
+                                        onChange={(e) =>
+                                          updateProposalField(mi, pi, titleField, e.target.value)
+                                        }
+                                        className="rounded-lg border border-foreground/15 bg-surface px-2 py-1 text-xs focus:border-accent focus:outline-none"
+                                      />
+                                    </label>
+                                  )}
+                                  <label className="flex flex-col gap-0.5">
+                                    <span className="text-[10px] font-semibold text-muted">Date</span>
+                                    <input
+                                      type="date"
+                                      value={displayValue(p.fields[dateField]).slice(0, 10)}
+                                      onChange={(e) =>
+                                        updateProposalField(mi, pi, dateField, e.target.value)
+                                      }
+                                      className="rounded-lg border border-foreground/15 bg-surface px-2 py-1 text-xs focus:border-accent focus:outline-none"
+                                    />
+                                  </label>
+                                  {timeField && (
+                                    <label className="flex flex-col gap-0.5">
+                                      <span className="text-[10px] font-semibold text-muted">Time</span>
+                                      <input
+                                        type="time"
+                                        value={displayValue(p.fields[timeField]).slice(0, 5)}
+                                        onChange={(e) =>
+                                          updateProposalField(mi, pi, timeField, e.target.value)
+                                        }
+                                        className="rounded-lg border border-foreground/15 bg-surface px-2 py-1 text-xs focus:border-accent focus:outline-none"
+                                      />
+                                    </label>
+                                  )}
+                                  <label className="flex flex-col gap-0.5">
+                                    <span className="text-[10px] font-semibold text-muted">Price</span>
+                                    <input
+                                      type="number"
+                                      inputMode="decimal"
+                                      placeholder="0"
+                                      value={displayValue(p.fields.cost_original)}
+                                      onChange={(e) =>
+                                        updateProposalField(mi, pi, "cost_original", e.target.value)
+                                      }
+                                      className="rounded-lg border border-foreground/15 bg-surface px-2 py-1 text-xs focus:border-accent focus:outline-none"
+                                    />
+                                  </label>
+                                  <label className="flex flex-col gap-0.5">
+                                    <span className="text-[10px] font-semibold text-muted">Currency</span>
+                                    <input
+                                      type="text"
+                                      placeholder={currency}
+                                      value={displayValue(p.fields.cost_currency)}
+                                      onChange={(e) =>
+                                        updateProposalField(
+                                          mi,
+                                          pi,
+                                          "cost_currency",
+                                          e.target.value.toUpperCase().slice(0, 3)
+                                        )
+                                      }
+                                      className="rounded-lg border border-foreground/15 bg-surface px-2 py-1 text-xs uppercase focus:border-accent focus:outline-none"
+                                    />
+                                  </label>
+                                  {p.entity !== "flights" && (
+                                    <label className="flex flex-col gap-0.5 sm:col-span-2">
+                                      <span className="text-[10px] font-semibold text-muted">Description</span>
+                                      <textarea
+                                        rows={2}
+                                        value={displayValue(p.fields.description || p.fields.details)}
+                                        onChange={(e) =>
+                                          updateProposalField(
+                                            mi,
+                                            pi,
+                                            p.entity === "accommodations" ? "details" : "description",
+                                            e.target.value
+                                          )
+                                        }
+                                        className="rounded-lg border border-foreground/15 bg-surface px-2 py-1 text-xs focus:border-accent focus:outline-none"
+                                      />
+                                    </label>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
+
+                          {/* Inline Photo Picker drawer (PDF photos + Wikimedia search + Upload) */}
+                          {photoPickerKey === oKey && state !== "done" && canDropPhoto && (
+                            <div className="space-y-2.5 border-t border-foreground/10 bg-background/60 px-3.5 py-2.5 text-xs">
+                              {m.pdfImages && m.pdfImages.length > 0 && (
+                                <div className="space-y-1">
+                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                                    Extracted from PDF ({m.pdfImages.length})
+                                  </div>
+                                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                                    {m.pdfImages.map((src, idx) => (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        disabled={uploadingPdfPhoto === src}
+                                        onClick={() => void pickPdfPhoto(oKey, src)}
+                                        className="relative h-14 w-20 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-foreground/15 transition hover:border-accent disabled:opacity-50"
+                                        title="Use this PDF photo"
+                                      >
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img src={src} alt="" className="h-full w-full object-cover" />
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="space-y-1.5">
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={photoQuery}
+                                    onChange={(e) => setPhotoQuery(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        void runPhotoSearch(
+                                          photoQuery,
+                                          displayValue(p.fields.location) || trip?.title
+                                        );
+                                      }
+                                    }}
+                                    placeholder="Search Wikimedia photos…"
+                                    className="min-w-0 flex-1 rounded-lg border border-foreground/15 bg-surface px-2 py-1 text-xs focus:border-accent focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={photoSearching}
+                                    onClick={() =>
+                                      void runPhotoSearch(
+                                        photoQuery,
+                                        displayValue(p.fields.location) || trip?.title
+                                      )
+                                    }
+                                    className="cursor-pointer rounded-lg bg-foreground/8 px-2.5 py-1 text-[11px] font-semibold hover:bg-foreground/15 disabled:opacity-50"
+                                  >
+                                    {photoSearching ? "…" : "Search"}
+                                  </button>
+                                </div>
+                                {photoResults.length > 0 ? (
+                                  <div className="grid grid-cols-3 gap-1.5">
+                                    {photoResults.map((img, idx) => (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => {
+                                          setPhotoOverrides((prev) => ({ ...prev, [oKey]: img.url }));
+                                          setPhotoPickerKey(null);
+                                        }}
+                                        title={img.title}
+                                        className="h-16 cursor-pointer overflow-hidden rounded-lg border border-foreground/15 transition hover:border-accent"
+                                      >
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img
+                                          src={img.thumb}
+                                          alt={img.title}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      </button>
+                                    ))}
+                                  </div>
+                                ) : !photoSearching ? (
+                                  <p className="text-[11px] text-muted">
+                                    No matches — try a broader place name or upload your own.
+                                  </p>
+                                ) : null}
+                              </div>
+
+                              <div className="flex items-center justify-between border-t border-foreground/8 pt-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    overrideKeyRef.current = oKey;
+                                    overrideInputRef.current?.click();
+                                  }}
+                                  className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-accent hover:underline"
+                                >
+                                  <Icon name="image" /> Upload from device
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPhotoPickerKey(null)}
+                                  className="cursor-pointer text-[11px] text-muted hover:text-foreground"
+                                >
+                                  Close
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-foreground/8 px-3.5 py-2">
+                            {p.action !== "delete" && state !== "done" && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  overrideKeyRef.current = oKey;
-                                  overrideInputRef.current?.click();
+                                  setPhotoPickerKey(null);
+                                  setEditingKey(editingKey === oKey ? null : oKey);
                                 }}
-                                className="flex items-center gap-1.5 rounded-full border border-foreground/15 px-3 py-1.5 text-xs font-semibold text-muted transition hover:bg-foreground/8"
-                                title={hasPhoto ? "Replace the photo" : "Add a photo"}
+                                className={`flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1.5 text-xs font-semibold transition ${
+                                  editingKey === oKey
+                                    ? "border-accent bg-accent/10 text-accent"
+                                    : "border-foreground/15 text-muted hover:bg-foreground/8"
+                                }`}
+                                title="Edit fields before adding"
                               >
-                                <Icon name="camera" /> {hasPhoto ? "Replace" : "Photo"}
+                                <Icon name="pencil" className="text-[10px]" /> Edit
+                              </button>
+                            )}
+                            {canDropPhoto && state !== "done" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openPhotoPicker(
+                                    oKey,
+                                    displayValue(p.fields.name || p.fields.title) || title,
+                                    displayValue(p.fields.location) || trip?.title
+                                  )
+                                }
+                                className={`flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1.5 text-xs font-semibold transition ${
+                                  photoPickerKey === oKey
+                                    ? "border-accent bg-accent/10 text-accent"
+                                    : "border-foreground/15 text-muted hover:bg-foreground/8"
+                                }`}
+                                title={hasPhoto ? "Browse or replace photo" : "Find or upload a photo"}
+                              >
+                                <Icon name="camera" className="text-[10px]" />{" "}
+                                {hasPhoto ? "Photos" : "Find photo"}
                               </button>
                             )}
                             {state === "done" ? (
@@ -1025,6 +1438,11 @@ export function ChatAssistant({ onChanged }: { onChanged?: () => void }) {
                 >
                   <span aria-hidden>📄</span>
                   <span className="truncate">{p.name}</span>
+                  {p.extractedImages.length > 0 && (
+                    <span className="shrink-0 rounded-full bg-accent/12 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                      {p.extractedImages.length} {p.extractedImages.length === 1 ? "photo" : "photos"}
+                    </span>
+                  )}
                   <button
                     type="button"
                     aria-label={`Remove ${p.name}`}

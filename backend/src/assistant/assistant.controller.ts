@@ -28,4 +28,13 @@ export class AssistantController {
   suggestImage(@Query("title") title: string, @Query("context") context?: string) {
     return this.assistant.suggestImage(title || "", context);
   }
+
+  /**
+   * GET /api/assistant/search-images?q=…&context=… — up to 6 verified travel
+   * photos from Wikipedia & Wikimedia Commons for the inline photo picker.
+   */
+  @Get("search-images")
+  searchImages(@Query("q") q: string, @Query("context") context?: string) {
+    return this.assistant.searchImages(q || "", context);
+  }
 }

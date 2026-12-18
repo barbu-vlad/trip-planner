@@ -58,9 +58,9 @@ const MAPS_RE = /https?:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps|maps\.google\.|ma
 const WIKI_RE = /https?:\/\/([a-z-]{2,3})\.(?:m\.)?wikipedia\.org\/wiki\/([^?#]+)/i;
 const FETCH_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36";
-const MAX_LINKS = 3;
-const MAX_IMAGES = 4;
-const MAX_PDFS = 2;
+const MAX_LINKS = 6;
+const MAX_IMAGES = 6;
+const MAX_PDFS = 4;
 /** Cap on proposals per reply — kept small (8) so every batch fits reliably
  *  inside max_tokens with full descriptions, images & GPS enrichment. Larger
  *  requests continue cleanly in follow-up batches via "hasMore": true. */
@@ -94,7 +94,7 @@ Rules:
 - Google Maps links: their digest carries the place name, coordinates and sometimes a Wikipedia photo URL. Use name → name/title, coordinates → lat/lng, the digest photo → image_url, and keep the Maps link as booking_url/source_url. If the digest says the place is not identifiable, ask the user.
 - Wikipedia links: their digest carries the article description and often a photo URL. Use the description for description/details (rewrite it briefly) and the photo for image_url when it fits; keep the link as source_url. You CAN read Wikipedia links — never tell the user you cannot access them.
 - Uploaded photos: when the user attaches a screenshot/photo and asks for it to become the picture of an item — a new booking OR an existing one (e.g. "add this photo to The Chalet #6") — propose a "create" (for a new item) or an "update" with that item's id and an empty fields object (a "label" naming the item is enough). The app uploads the photo and attaches it to the item automatically when the user confirms; never refuse this request.
-- Attached PDFs are booking confirmations (flights, hotels, rentals, events): read every page and extract ALL bookings they contain, including booking references, PNRs, seat numbers (put them in notes) and prices.
+- Attached PDFs can be booking confirmations (flights, hotels, rentals, events) OR multi-activity travel itineraries / tour brochures: read every page and extract ALL distinct bookings & activities they contain (titles, dates, times, locations, descriptions, booking references, PNRs, seat numbers in notes, and prices). Follow the batch cap (${MAX_PROPOSALS} items per reply, setting "hasMore": true if more pages/items remain).
 - Batch lists: the user may paste a whole plan produced elsewhere — another AI's itinerary, a markdown/numbered/bulleted list, a table, or loose notes with many activities. Turn EACH distinct entry into its own proposal (one item per entry, never merge several into one) and route it by the rules above (sights/food/tours → activities, transfers/rentals → transports…). Keep descriptions concise (1–2 sentences) so the JSON stays compact. For each entry: use the given title, write description/details from your own knowledge (same rules as above), pick the category, and set activity_date only when the entry (or the trip context) clearly places it on a day — spread undated entries across the trip dates sensibly or leave the date empty rather than inventing one. Skip entries that duplicate existing items (check the trip data ids). Propose AT MOST ${MAX_PROPOSALS} items per reply; if more items remain, set "hasMore": true in your JSON and say in "reply" how many are left and that they can click Continue for the next batch.
 - Descriptions and other free text: you MAY write description/details/notes yourself from your own knowledge of the place/attraction and from any digest in the message (Wikipedia, Google Maps) — a short, factual 1–2 sentence summary about what the activity/stay/transport is and why it's worth it, written in the user's language. This applies to plain-text requests and map-pin additions too ("add a wine tasting in Barolo" → you fill the description). Never fabricate facts beyond well-established knowledge: if you are unsure about specifics (opening hours, current prices, exact addresses), leave them out or mark them as "verify on site". Always include a clear "location" or "address" (city/region/place) on stays, activities and transports when known — the server uses it to look up exact GPS coordinates and photos automatically. Hard limits: never invent prices, dates, booking references, coordinates, links or image URLs — those must come from the user, the digests or the trip data.
 - plan_status: never set it — new items are drafts by default and the user confirms them (manually or by recording who paid). Don't mention or ask about it.
@@ -215,6 +215,93 @@ export class AssistantService {
     if (this.photoCache.size > 300) this.photoCache.clear();
     this.photoCache.set(cacheKey, result);
     return result;
+  }
+
+  /**
+   * GET /api/assistant/search-images — return up to 6 verified travel photos
+   * from Wikipedia & Wikimedia Commons so the user can browse and pick the
+   * best photo for any activity, stay or transport directly in the assistant.
+   */
+  async searchImages(
+    query: string,
+    context?: string
+  ): Promise<{ url: string; thumb: string; title: string; source: string }[]> {
+    const clean = String(query || "").trim().slice(0, 120);
+    const ctx = String(context || "").trim().slice(0, 80);
+    if (!clean) return [];
+
+    const searchQ =
+      ctx && !clean.toLowerCase().includes(ctx.toLowerCase()) ? `${clean} ${ctx}` : clean;
+    const seen = new Set<string>();
+    const results: { url: string; thumb: string; title: string; source: string }[] = [];
+
+    const isGoodPhoto = (u: string) =>
+      /^https?:\/\//i.test(u) &&
+      !/\.(svg|pdf|tif|tiff|ogg|ogv|webm|djvu)(\.|$|\?|\/)/i.test(u.split("?")[0]) &&
+      !/(logo|icon|flag_of|coat_of_arms|map_of|locator_map|blank_map)/i.test(u);
+
+    const add = (url: string, thumb: string, title: string, source: string) => {
+      if (!url || !isGoodPhoto(url) || seen.has(url) || results.length >= 6) return;
+      seen.add(url);
+      results.push({ url, thumb: thumb || url, title: title.slice(0, 80), source });
+    };
+
+    const [wikiRes, commonsRes] = await Promise.allSettled([
+      fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*` +
+          `&generator=search&gsrsearch=${encodeURIComponent(searchQ)}&gsrlimit=6` +
+          `&prop=pageimages&piprop=original|thumbnail&pithumbsize=640`,
+        { signal: AbortSignal.timeout(6000), headers: { "User-Agent": FETCH_UA } }
+      ).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve(null))),
+      fetch(
+        `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*` +
+          `&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(searchQ)}&gsrlimit=8` +
+          `&prop=imageinfo&iiprop=url|mime|dimensions&iiurlwidth=640`,
+        { signal: AbortSignal.timeout(6000), headers: { "User-Agent": FETCH_UA } }
+      ).then((r): Promise<any> => (r.ok ? r.json() : Promise.resolve(null))),
+    ]);
+
+    if (wikiRes.status === "fulfilled" && wikiRes.value?.query?.pages) {
+      const pages: any[] = Object.values(wikiRes.value.query.pages).sort(
+        (a: any, b: any) => (a.index ?? 99) - (b.index ?? 99)
+      );
+      for (const pg of pages) {
+        const orig = String(pg?.original?.source || "");
+        const thumb = String(pg?.thumbnail?.source || "");
+        const best = (orig || thumb).replace(/\/\d{3,4}px-/, "/1280px-");
+        const t = String(pg?.title || clean);
+        add(
+          best,
+          thumb || best,
+          t,
+          `https://en.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, "_"))}`
+        );
+      }
+    }
+
+    if (commonsRes.status === "fulfilled" && commonsRes.value?.query?.pages) {
+      const pages: any[] = Object.values(commonsRes.value.query.pages).sort(
+        (a: any, b: any) => (a.index ?? 99) - (b.index ?? 99)
+      );
+      for (const pg of pages) {
+        const info = pg?.imageinfo?.[0];
+        if (!info) continue;
+        const mime = String(info.mime || "");
+        if (!mime.startsWith("image/") || mime.includes("svg")) continue;
+        if (Number(info.width) < 300 || Number(info.height) < 200) continue;
+        const thumb = String(info.thumburl || info.url || "");
+        const full = thumb ? thumb.replace(/\/\d{3,4}px-/, "/1280px-") : String(info.url || "");
+        const t = String(pg?.title || "").replace(/^File:/i, "").replace(/\.[^.]+$/, "");
+        add(
+          full,
+          thumb || full,
+          t || clean,
+          String(info.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(String(pg?.title || ""))}`)
+        );
+      }
+    }
+
+    return results;
   }
 
   /**
@@ -517,16 +604,85 @@ export class AssistantService {
       const desc =
         pick(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)/i) ||
         pick(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)/i);
-      const price = pick(/(?:€|£|\$|EUR|GBP|USD|RON|lei)\s?\d[\d.,]*/i);
+      const ogImage =
+        pick(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/i) ||
+        pick(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)/i);
+
+      // Parse JSON-LD structured data (Schema.org: hotels, tours, attractions,
+      // restaurants, events) for reliable image, GPS coordinates, address & price.
+      let ldImage = "";
+      let ldGeo = "";
+      let ldAddr = "";
+      let ldPrice = "";
+      const ldRe = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+      let ldm: RegExpExecArray | null;
+      while ((ldm = ldRe.exec(html)) !== null) {
+        try {
+          const parsed = JSON.parse(ldm[1]);
+          const nodes: any[] = Array.isArray(parsed)
+            ? parsed
+            : Array.isArray(parsed?.["@graph"])
+              ? parsed["@graph"]
+              : [parsed];
+          for (const node of nodes) {
+            if (!node || typeof node !== "object") continue;
+            if (!ldImage && node.image) {
+              const rawImg = Array.isArray(node.image) ? node.image[0] : node.image;
+              const u = typeof rawImg === "string" ? rawImg : rawImg?.url;
+              if (typeof u === "string" && /^https?:\/\//i.test(u)) ldImage = u;
+            }
+            if (!ldGeo && node.geo && typeof node.geo === "object") {
+              const lat = Number(node.geo.latitude);
+              const lng = Number(node.geo.longitude);
+              if (Number.isFinite(lat) && Number.isFinite(lng)) ldGeo = `lat ${lat}, lng ${lng}`;
+            }
+            if (!ldAddr && node.address) {
+              if (typeof node.address === "string") ldAddr = node.address.slice(0, 200);
+              else if (typeof node.address === "object") {
+                ldAddr = [
+                  node.address.streetAddress,
+                  node.address.addressLocality,
+                  node.address.addressRegion,
+                  node.address.addressCountry,
+                ]
+                  .filter((x) => typeof x === "string" && x.trim())
+                  .join(", ")
+                  .slice(0, 200);
+              }
+            }
+            if (!ldPrice && node.offers) {
+              const off = Array.isArray(node.offers) ? node.offers[0] : node.offers;
+              const p = off?.price ?? off?.lowPrice;
+              const c = off?.priceCurrency;
+              if (p != null && c) ldPrice = `${p} ${c}`;
+            }
+          }
+        } catch {
+          /* ignore malformed JSON-LD */
+        }
+      }
+
+      const photo = [ldImage, ogImage].find(
+        (u) => u && /^https?:\/\//i.test(u) && !/\.svg(\?|$)/i.test(u)
+      );
+      const price = ldPrice || pick(/(?:€|£|\$|EUR|GBP|USD|RON|lei)\s?\d[\d.,]*/i);
       const text = html
         .replace(/<script[\s\S]*?<\/script>/gi, " ")
         .replace(/<style[\s\S]*?<\/style>/gi, " ")
         .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
         .slice(0, 3000);
-      return `[link ${url}]\ntitle: ${title || "(none)"}\ndescription: ${desc || "(none)"}${
-        price ? `\nprice seen: ${price}` : ""
-      }\ncontent: ${text}`;
+      const lines = [
+        `[link ${url}]`,
+        `title: ${title || "(none)"}`,
+        `description: ${desc || "(none)"}`,
+      ];
+      if (ldAddr) lines.push(`address: ${ldAddr}`);
+      if (ldGeo) lines.push(`coordinates: ${ldGeo}`);
+      if (photo) lines.push(`photo (real image URL, safe to use as image_url): ${photo}`);
+      if (price) lines.push(`price seen: ${price}`);
+      lines.push(`content: ${text}`);
+      return lines.join("\n");
     } catch {
       return `[link ${url}] could not be fetched — use the URL as booking_url if relevant.`;
     }
